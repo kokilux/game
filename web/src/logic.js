@@ -193,7 +193,8 @@ export const DEFAULT_SETTINGS = { sens: 1.0, invertY: false, assist: true };
 
 /** Counters for one sector (宙域). Reset when a sector starts. */
 export function newSectorStats(score0) {
-  return { kills: 0, shots: 0, hits: 0, taken: 0, dmg: 0, time: 0, maxCombo: 0, score0 };
+  // killsBy: kind -> count; dmgBy: kind -> { n, dmg } for the hits this sector took from that kind
+  return { kills: 0, shots: 0, hits: 0, taken: 0, dmg: 0, time: 0, maxCombo: 0, score0, killsBy: {}, dmgBy: {} };
 }
 
 /** The summary shown when a sector is cleared. */
@@ -215,6 +216,8 @@ export function sectorStats(g, bonus) {
     time: s.time,
     maxCombo: s.maxCombo,
     score: g.score - s.score0,
+    killsBy: { ...s.killsBy },
+    dmgBy: Object.fromEntries(Object.entries(s.dmgBy).map(([k, v]) => [k, { ...v }])),
     bonus,
     shards: g.shards,
     grade,
@@ -525,7 +528,7 @@ export function clampArea(p, v, R, half) {
   }
 }
 
-export function hurtPlayer(g, dmg, ox = g.px, oy = g.py, oz = g.pz) {
+export function hurtPlayer(g, dmg, ox = g.px, oy = g.py, oz = g.pz, src = -1) {
   if (g.inv > 0 || !g.alive) return;
   const d = dmg * statArmor(g);
   g.hp -= d;
@@ -533,6 +536,11 @@ export function hurtPlayer(g, dmg, ox = g.px, oy = g.py, oz = g.pz) {
   g.dmgTaken += d;
   g.sec.taken += 1;
   g.sec.dmg += d;
+  if (src >= 0) {
+    const r = g.sec.dmgBy[src] ?? (g.sec.dmgBy[src] = { n: 0, dmg: 0 });
+    r.n += 1;
+    r.dmg += d;
+  }
   g.inv = 0.35;
   g.calm = 0;
   g.nodmg = false;
@@ -663,7 +671,7 @@ function stepEnt(g, e, dt, snapshot) {
   // contact: the crawler and the swarm hit and bounce; the kamikaze blows up
   const contact = CONTACT_DMG[e.kind];
   if (contact !== undefined && dist < E.r + 1.8) {
-    hurtPlayer(g, contact, e.px, e.py, e.pz);
+    hurtPlayer(g, contact, e.px, e.py, e.pz, e.kind);
     if (e.kind === 12) {
       e.hp = 0;
       g.evs.push({ t: "boom", size: E.r * 2.4, x: e.px, y: e.py, z: e.pz });
@@ -758,6 +766,7 @@ function segHit(ax, ay, az, bx, by, bz, cx, cy, cz, r) {
 function killEnt(g, e) {
   g.kills += 1;
   g.sec.kills += 1;
+  g.sec.killsBy[e.kind] = (g.sec.killsBy[e.kind] ?? 0) + 1;
   g.maxCombo = Math.max(g.maxCombo, g.combo + 1);
   g.sec.maxCombo = Math.max(g.sec.maxCombo, g.combo + 1);
   g.combo += 1;
@@ -814,7 +823,7 @@ function collide(g) {
 function collidePlayer(g) {
   for (const b of g.bulls) {
     if (b.from !== 0 && b.life > 0 && segHit(b.qx, b.qy, b.qz, b.px, b.py, b.pz, g.px, g.py, g.pz, 1.2)) {
-      hurtPlayer(g, b.dmg, b.ox, b.oy, b.oz);
+      hurtPlayer(g, b.dmg, b.ox, b.oy, b.oz, b.kind);
       b.life = 0;
     }
   }

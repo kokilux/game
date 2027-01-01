@@ -535,6 +535,20 @@ const fmtTime = (sec) => {
 
 const GRADE_COLOR = { S: "#ffc24a", A: "#66f0ff", B: "#7dff9a", C: "#e8eefc" };
 
+/** Kills per enemy type, most first: "哭声 ×3、這い手 ×2". */
+function breakdownKills(killsBy) {
+  const rows = Object.entries(killsBy).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  if (rows.length === 0) return "なし";
+  return rows.map(([k, n]) => `${L.ENEMIES[k].name} ×${n}`).join("、");
+}
+
+/** Hits taken per enemy type, most damage first: "哨戒機 2回 <small>18 ダメージ</small>". */
+function breakdownDamage(dmgBy) {
+  const rows = Object.entries(dmgBy).filter(([, v]) => v.n > 0).sort((a, b) => b[1].dmg - a[1].dmg);
+  if (rows.length === 0) return "なし";
+  return rows.map(([k, v]) => `${L.ENEMIES[k].name} ${v.n}回　<small>${Math.round(v.dmg)} ダメージ</small>`).join("<br>");
+}
+
 /** The summary after a sector is cleared: accuracy and the other counts. */
 function showClear(st, last) {
   $("clrSub").textContent = `第${st.sector + 1}宙域　${SECTOR_NAMES[st.sector]}`;
@@ -550,6 +564,8 @@ function showClear(st, last) {
     ["所要時間", fmtTime(st.time)],
     ["獲得スコア", `${st.score.toLocaleString()}　<small>（ボーナス ${st.bonus.toLocaleString()}）</small>`],
     ["回収破片", `${st.shards.toLocaleString()}`],
+    ["撃墜内訳", breakdownKills(st.killsBy)],
+    ["被弾内訳", breakdownDamage(st.dmgBy)],
   ];
   $("clrStats").innerHTML = rows.map(([k, v]) => `<div class="crow"><span>${k}</span><b>${v}</b></div>`).join("");
   $("clrBtn").textContent = last ? "結果へ（Enter）" : "格納庫へ（Enter）";

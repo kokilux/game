@@ -342,3 +342,24 @@ test("a hit reports the direction it came from", () => {
   assert.ok(hit, "was hit");
   assert.ok(Math.abs(hit.bearing + Math.PI / 2) < 1e-9, "source at +x is on the left when facing +z");
 });
+
+test("a sector clear lists kills and hits by enemy type", () => {
+  const g = L.newGame(7, 1);
+  g.inv = 0;
+  L.hurtPlayer(g, 10, g.px, g.py, g.pz, 8); // a sentry hit
+  g.inv = 0;
+  L.hurtPlayer(g, 5, g.px, g.py, g.pz, 8);
+  g.inv = 0;
+  L.hurtPlayer(g, 20, g.px, g.py, g.pz, 1); // a crawler hit
+  g.inv = 0;
+  L.hurtPlayer(g, 7); // no source: counted in the totals only
+  assert.equal(g.sec.dmgBy[8].n, 2);
+  assert.equal(g.sec.dmgBy[1].n, 1);
+  assert.equal(g.sec.taken, 4);
+  const st = L.sectorStats(g, 0);
+  assert.deepEqual(Object.keys(st.dmgBy).sort(), ["1", "8"]);
+  assert.equal(st.dmgBy[8].n, 2);
+  // the copy does not share state with the live counters
+  st.dmgBy[8].n = 99;
+  assert.equal(g.sec.dmgBy[8].n, 2);
+});
