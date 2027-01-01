@@ -1,3 +1,4 @@
+import { isBoss } from "./logic.js";
 // Synthesised sound effects (Web Audio). No asset files.
 
 let ctx = null;
@@ -75,8 +76,8 @@ export const sfx = {
     const g = ctx.createGain();
     const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     o.type = "sawtooth";
-    o.frequency.setValueAtTime(kind >= 5 && kind <= 7 ? 180 : 620, t0);
-    o.frequency.exponentialRampToValueAtTime(kind >= 5 && kind <= 7 ? 90 : 240, t0 + dur);
+    o.frequency.setValueAtTime(isBoss(kind) ? 180 : 620, t0);
+    o.frequency.exponentialRampToValueAtTime(isBoss(kind) ? 90 : 240, t0 + dur);
     g.gain.setValueAtTime(0.05, t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     o.connect(g);
@@ -95,7 +96,7 @@ export const sfx = {
   kill(kind) {
     noise(0.38, 0.45, 2400, 180);
     tone(200, 40, 0.3, "sine", 0.3);
-    if (kind >= 5 && kind <= 7) noise(0.9, 0.35, 900, 60, 0.05);
+    if (isBoss(kind)) noise(0.9, 0.35, 900, 60, 0.05);
   },
   boom(size) {
     noise(0.5, Math.min(0.45, 0.2 + size * 0.02), 900, 120);
