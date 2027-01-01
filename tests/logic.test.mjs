@@ -192,35 +192,52 @@ test("aim assist bends a plain shot toward a nearby drone", () => {
 
 // ---------- sectors and direction ----------
 
-test("each sector has a wider combat area", () => {
-  assert.ok(L.SECTOR_RADIUS[0] < L.SECTOR_RADIUS[1]);
-  assert.ok(L.SECTOR_RADIUS[1] < L.SECTOR_RADIUS[2]);
+const ang = (x, z) => Math.atan2(x, z);
+
+test("the combat area is a wedge: 90°, then 180°, then all around", () => {
+  assert.ok(Math.abs(L.SECTOR_HALF_ARC[0] - Math.PI / 4) < 1e-12, "一面 = 90°");
+  assert.ok(Math.abs(L.SECTOR_HALF_ARC[1] - Math.PI / 2) < 1e-12, "180°");
+  assert.ok(Math.abs(L.SECTOR_HALF_ARC[2] - Math.PI) < 1e-12, "360°");
   const g = L.newGame(4, 1);
-  assert.equal(L.arenaR(g), L.SECTOR_RADIUS[0]);
+  assert.equal(L.arcHalf(g), L.SECTOR_HALF_ARC[0]);
 });
 
-test("the pilot cannot leave the first sector's area", () => {
+test("the pilot cannot leave the first sector's 90° wedge, however it moves", () => {
   const g = L.newGame(4, 1);
   g.ents = [];
-  for (let i = 0; i < 60 * 30; i++) L.step(g, { ...idle(), az: 1 }, L.SIM_DT);
-  assert.ok(Math.hypot(g.px, g.py, g.pz) <= L.SECTOR_RADIUS[0] + 1e-6, `r=${Math.hypot(g.px, g.py, g.pz)}`);
+  for (let i = 0; i < 60 * 40; i++) {
+    const ax = Math.sin(i / 50) * 1.2;
+    const az = Math.cos(i / 70);
+    L.step(g, { ...idle(), ax, az }, L.SIM_DT);
+    assert.ok(Math.abs(ang(g.px, g.pz)) <= Math.PI / 4 + 1e-6, `angle ${ang(g.px, g.pz)}`);
+  }
 });
 
-test("drones spawn inside the area of their sector", () => {
+test("the wedge keeps its edge from the inside: velocity across the edge is removed", () => {
+  const p = { x: 100, y: 0, z: 10 }; // well past 45°
+  const v = { x: 5, y: 0, z: 30 };
+  L.clampArea(p, v, 280, Math.PI / 4);
+  assert.ok(Math.abs(ang(p.x, p.z) - Math.PI / 4) < 1e-9, "on the edge");
+  // the remaining velocity runs along the edge, not across it
+  const ex = Math.sin(Math.PI / 4), ez = Math.cos(Math.PI / 4);
+  assert.ok(Math.abs(v.x * ez - v.z * ex) < 1e-9);
+});
+
+test("drones spawn inside the wedge of their sector", () => {
   for (let sector = 0; sector < 3; sector++) {
     const g = L.newGame(11, 1);
     g.sector = sector;
     g.ents = [];
-    g.px = L.SECTOR_RADIUS[sector] * 0.9; // pilot near the edge
     g.queue = new Array(30).fill(0);
     g.qi = 0;
     g.spawnT = 0;
+    const half = L.SECTOR_HALF_ARC[sector];
     let checked = 0;
     for (let k = 0; k < 30; k++) {
       L.step(g, L.noInput(), L.SIM_DT);
       for (const e of g.ents) {
-        // a fresh drone is placed inside the area; drift may add up to 40 more
-        assert.ok(Math.hypot(e.px, e.py, e.pz) <= L.SECTOR_RADIUS[sector] + 40 + 1e-6);
+        assert.ok(Math.abs(ang(e.px, e.pz)) <= half + 1e-6, `sector ${sector}: ${ang(e.px, e.pz)}`);
+        assert.ok(Math.hypot(e.px, e.py, e.pz) <= L.ARENA_R + 40 + 1e-6);
         checked++;
       }
     }
@@ -228,22 +245,51 @@ test("drones spawn inside the area of their sector", () => {
   }
 });
 
+test("the screen's right is forward × up, the same as the renderer's camera", () => {
+  for (const yaw of [0, 0.7, -2.1]) {
+    const f = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+    const up = { x: 0, y: 1, z: 0 };
+    const cross = { x: f.y * up.z - f.z * up.y, y: f.z * up.x - f.x * up.z, z: f.x * up.y - f.y * up.x };
+    const r = L.rightOf(yaw);
+    assert.ok(Math.abs(r.x - cross.x) < 1e-12 && Math.abs(r.z - cross.z) < 1e-12, `yaw ${yaw}`);
+  }
+});
+
+test("mouse right turns the view right: what was ahead moves to the left", () => {
+  const g = L.newGame(4, 1);
+  g.ents = [];
+  assert.ok(Math.abs(L.bearingOf(g, 0, 0, 30)) < 1e-9, "ahead at the start");
+  L.step(g, { ...idle(), mx: 120 }, L.SIM_DT);
+  assert.ok(L.bearingOf(g, 0, 0, 30) < 0, "the old front is now on the left");
+  const h = L.newGame(4, 1);
+  L.step(h, { ...idle(), mx: -120 }, L.SIM_DT);
+  assert.ok(L.bearingOf(h, 0, 0, 30) > 0, "mouse left: the old front is on the right");
+});
+
+test("D strafes to the right of the view", () => {
+  const g = L.newGame(4, 1);
+  g.ents = [];
+  for (let i = 0; i < 30; i++) L.step(g, { ...idle(), ax: 1 }, L.SIM_DT);
+  const rightDot = g.px * L.rightOf(g.yaw).x + g.pz * L.rightOf(g.yaw).z;
+  assert.ok(rightDot > 0, "moved to the right");
+});
+
 test("bearing: ahead is 0, right is +pi/2, behind is pi", () => {
   const g = L.newGame(4, 1);
   g.yaw = 0;
   assert.ok(Math.abs(L.bearingOf(g, 0, 0, 30)) < 1e-9, "ahead");
-  assert.ok(Math.abs(L.bearingOf(g, 30, 0, 0) - Math.PI / 2) < 1e-9, "right");
+  assert.ok(Math.abs(L.bearingOf(g, -30, 0, 0) - Math.PI / 2) < 1e-9, "right is -x when facing +z");
   assert.ok(Math.abs(Math.abs(L.bearingOf(g, 0, 0, -30)) - Math.PI) < 1e-9, "behind");
   g.yaw = Math.PI / 2;
-  assert.ok(Math.abs(L.bearingOf(g, 30, 0, 0)) < 1e-9, "turned: x is now ahead");
+  assert.ok(Math.abs(L.bearingOf(g, 30, 0, 0)) < 1e-9, "turned: +x is now ahead");
 });
 
 test("a hit reports the direction it came from", () => {
   const g = L.newGame(4, 1);
   g.ents = [];
-  g.bulls = [{ px: 0, py: 0, pz: 1, qx: 0, qy: 0, qz: 2, vx: 0, vy: 0, vz: -1, life: 3, dmg: 9, from: 1, kind: 0, homing: 0, aoe: 0, ox: -40, oy: 0, oz: 0 }];
+  g.bulls = [{ px: 0, py: 0, pz: 1, qx: 0, qy: 0, qz: 2, vx: 0, vy: 0, vz: -1, life: 3, dmg: 9, from: 1, kind: 0, homing: 0, aoe: 0, ox: 40, oy: 0, oz: 0 }];
   L.step(g, L.noInput(), L.SIM_DT);
   const hit = g.evs.find((e) => e.t === "playerHit");
   assert.ok(hit, "was hit");
-  assert.ok(Math.abs(hit.bearing + Math.PI / 2) < 1e-9, "from the left");
+  assert.ok(Math.abs(hit.bearing + Math.PI / 2) < 1e-9, "source at +x is on the left when facing +z");
 });

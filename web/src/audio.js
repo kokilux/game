@@ -66,8 +66,28 @@ export const sfx = {
       noise(0.22, 0.12, 900, 3000);
     }
   },
-  eshot(kind) {
-    tone(kind >= 5 ? 180 : 620, kind >= 5 ? 90 : 240, 0.14, "sawtooth", 0.05);
+  /** Enemy fire, panned by its bearing: positive = to the pilot's right. */
+  eshot(kind, bearing = 0) {
+    if (!ctx) return;
+    const t0 = ctx.currentTime;
+    const dur = 0.14;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(kind >= 5 ? 180 : 620, t0);
+    o.frequency.exponentialRampToValueAtTime(kind >= 5 ? 90 : 240, t0 + dur);
+    g.gain.setValueAtTime(0.05, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g);
+    if (pan) {
+      pan.pan.value = Math.max(-1, Math.min(1, Math.sin(bearing)));
+      g.connect(pan).connect(master);
+    } else {
+      g.connect(master);
+    }
+    o.start(t0);
+    o.stop(t0 + dur + 0.02);
   },
   hit() {
     tone(1500, 900, 0.045, "square", 0.05);

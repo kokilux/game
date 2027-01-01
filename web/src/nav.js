@@ -1,10 +1,11 @@
 // Direction cues for the pilot, so a 360° fight can be read at a glance:
-//  - a radar (top view, heading up) with drones, incoming shots and the area edge
+//  - a radar (top view, heading up) with drones, incoming shots and the combat wedge
+//  - a compass ring on the radar: ticks where drones are closing in, lit by how near they are
 //  - arrows at the screen edge pointing at drones that are off screen
 //  - a red wedge on the edge showing where the last hit came from
 //  - a warning when the pilot nears the edge of the combat area
 
-import { ENEMIES, arenaR, bearingOf } from "./logic.js";
+import { ENEMIES, arcHalf, arenaR, bearingOf, bearingOfDir, rightOf } from "./logic.js";
 
 const RANGE = 150; // world units from the pilot to the radar rim
 const MAX_ARROWS = 10;
@@ -55,8 +56,9 @@ export class Nav {
   local(g, x, z) {
     const dx = x - g.px;
     const dz = z - g.pz;
+    const r = rightOf(g.yaw);
     return {
-      right: dx * Math.cos(g.yaw) - dz * Math.sin(g.yaw),
+      right: dx * r.x + dz * r.z,
       fwd: dx * Math.sin(g.yaw) + dz * Math.cos(g.yaw),
     };
   }
@@ -84,16 +86,29 @@ export class Nav {
       ctx.stroke();
     }
 
-    // the combat area's edge, seen from the pilot
-    const o = this.local(g, 0, 0);
-    const ox = c + o.right * k;
-    const oy = c - o.fwd * k;
+    // the combat area: a wedge from the core, seen from the pilot
+    const half = arcHalf(g);
+    const full = half >= Math.PI - 1e-9;
+    const R3 = arenaR(g);
+    const wedge = [];
+    if (!full) wedge.push(this.local(g, 0, 0));
+    const steps = full ? 72 : 48;
+    for (let i = 0; i <= steps; i++) {
+      const phi = -half + (2 * half * i) / steps;
+      wedge.push(this.local(g, R3 * Math.sin(phi), R3 * Math.cos(phi)));
+    }
+    const toC = (l) => [c + l.right * k, c - l.fwd * k];
     ctx.beginPath();
-    ctx.arc(ox, oy, arenaR(g) * k, 0, Math.PI * 2);
+    wedge.forEach((l, i) => {
+      const [x, y] = toC(l);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
     ctx.strokeStyle = "rgba(255,51,68,0.85)";
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.fillStyle = "rgba(255,51,68,0.06)";
+    ctx.fillStyle = "rgba(255,51,68,0.07)";
     ctx.fill();
 
     // pickups
@@ -140,6 +155,28 @@ export class Nav {
     ctx.globalAlpha = 1;
     ctx.restore();
 
+    // approach ticks: a drone that is closing in gets a tick on the rim at its bearing
+    for (const e of g.ents) {
+      if (e.hp <= 0) continue;
+      const rx = e.px - g.px;
+      const rz = e.pz - g.pz;
+      const ry = e.py - g.py;
+      const vx = e.vx - g.vx;
+      const vy = e.vy - g.vy;
+      const vz = e.vz - g.vz;
+      const d = Math.hypot(rx, ry, rz);
+      if (d > 320 || d < 1e-6) continue;
+      if (rx * vx + ry * vy + rz * vz >= 0) continue; // moving away
+      const b = Math.atan2(this.local(g, e.px, e.pz).right, this.local(g, e.px, e.pz).fwd);
+      const near = Math.max(0.25, 1 - d / 320);
+      const col = ENEMIES[e.kind].col;
+      ctx.strokeStyle = `rgba(${col[0] * 255 | 0},${col[1] * 255 | 0},${col[2] * 255 | 0},${near})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(c, c, R + 3, -Math.PI / 2 + b - 0.09, -Math.PI / 2 + b + 0.09);
+      ctx.stroke();
+    }
+
     // rim and the pilot (heading up)
     ctx.beginPath();
     ctx.arc(c, c, R, 0, Math.PI * 2);
@@ -157,7 +194,11 @@ export class Nav {
     ctx.font = "bold 10px system-ui, sans-serif";
     ctx.fillStyle = "rgba(232,238,252,0.85)";
     ctx.textAlign = "center";
-    ctx.fillText("前", c, 12);
+    ctx.textBaseline = "middle";
+    ctx.fillText("前", c, 8);
+    ctx.fillText("後", c, 182);
+    ctx.fillText("右", 180, c);
+    ctx.fillText("左", 10, c);
   }
 
   // ---------- off-screen arrows ----------
@@ -221,12 +262,20 @@ export class Nav {
 
   updateEdge(g) {
     const R = arenaR(g);
+    const half = arcHalf(g);
     const d = Math.hypot(g.px, g.py, g.pz);
-    if (d > R - 28) {
+    // how far the pilot is from the radius, and from the wedge's side edges
+    const rel = Math.atan2(g.px, g.pz);
+    const rad = Math.hypot(g.px, g.pz);
+    const sideDist = half >= Math.PI - 1e-9 ? Infinity : (half - Math.abs(rel)) * Math.max(rad, 1);
+    const nearRim = d > R - 28;
+    const nearSide = sideDist < 28;
+    if (nearRim || nearSide) {
       this.edgeEl.style.display = "block";
-      const b = bearingOf(g, 0, 0, 0);
+      // point at the nearest edge: back to the core at the rim, the side edge otherwise
+      const b = nearRim ? bearingOf(g, 0, 0, 0) : bearingOfDir(g, (rel >= 0 ? 1 : -1) * half);
       this.edgeArrow.style.transform = `rotate(${b}rad)`;
-      this.edgeEl.style.opacity = d > R ? "1" : "0.75";
+      this.edgeEl.style.opacity = d > R || sideDist < 0 ? "1" : "0.75";
     } else {
       this.edgeEl.style.display = "none";
     }

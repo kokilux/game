@@ -1,16 +1,20 @@
 // WebGL rendering for SHATTERBELT, built on three.js.
 //
-// Reads the game state (web/src/logic.js) and draws it. It never changes the
-// state. The look: a black void, a red-lit ring of wreckage, a violet core at
-// the centre, glowing drones, streaked bullets and sparks.
+// Reads the game state (web/src/logic.js) and draws it. It never changes the state.
+//
+// The look: a black void over a drowned ring of wreckage; the combat area is a
+// lit wedge (one face, a half-circle, or the whole ring, depending on the sector)
+// bounded by red warning walls; drones are fallen security machines and things
+// that grew out of the core signal, with a bone-and-rust hull and glowing warning
+// accents; bullets are streaks, and sparks and shock waves mark the hits.
 
 import * as THREE from "three";
-import { ENEMIES, SECTOR_RADIUS, WEAPONS, aimOf, upOf } from "./logic.js";
-
-const RING_BASE = 260; // the ring geometry is built at this radius and scaled per sector
+import { ARENA_R, ENEMIES, aimOf, arcHalf, upOf } from "./logic.js";
 
 const WEAPON_COLOR = [0x66f0ff, 0xffd166, 0x7dff9a];
 const TAU = Math.PI * 2;
+const PI = Math.PI;
+const WALL_H = 130;
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -23,22 +27,213 @@ function mulberry32(seed) {
   };
 }
 
-function coneZ(r, h) {
-  const g = new THREE.ConeGeometry(r, h, 5);
-  g.rotateX(Math.PI / 2); // apex along +Z, the way a drone faces
-  return g;
+// ---------- shared materials ----------
+
+const HULL = new THREE.MeshStandardMaterial({ color: 0x3a3530, roughness: 0.75, metalness: 0.35, flatShading: true });
+const BONE = new THREE.MeshStandardMaterial({ color: 0xb7ae98, roughness: 0.6, metalness: 0.1, flatShading: true });
+const RUST = new THREE.MeshStandardMaterial({ color: 0x5a3020, roughness: 0.8, metalness: 0.25, flatShading: true });
+
+// ---------- drone designs ----------
+// Each design is built in its own local space with forward = +Z (the way a drone faces).
+// `M` places a mesh; `acc` makes a glowing accent material (tracked for the hit flash).
+
+export function design(kind, G, acc, wire) {
+  const col = ENEMIES[kind].col;
+  const anims = [];
+  const root = new THREE.Group();
+  switch (kind) {
+    case 0: {
+      // 哭声 (keener): a cracked sensor sphere with a flared bell mouth and trailing cables
+      M(root, G("ke-body", () => new THREE.IcosahedronGeometry(1.35, 1)), HULL, 0, 0, 0, 0, 0, 0, 1, 0.85, 1.1);
+      const bell = M(root, G("ke-bell", () => new THREE.TorusGeometry(1.75, 0.16, 8, 28)), acc(col, 1.2), 0, 0, 0.9);
+      M(root, G("ke-bell2", () => new THREE.TorusGeometry(1.3, 0.1, 6, 20)), BONE, 0, 0, 1.25);
+      const eye = M(root, G("ke-eye", () => new THREE.SphereGeometry(0.5, 12, 10)), acc(col, 2.2), 0, 0, 1.0);
+      const tendrils = [];
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * TAU;
+        const pivot = new THREE.Group();
+        pivot.position.set(Math.cos(a) * 0.9, -1.1, Math.sin(a) * 0.9);
+        root.add(pivot);
+        M(pivot, G("ke-cable", () => new THREE.CylinderGeometry(0.045, 0.02, 2.6, 5)), HULL, 0, -1.3, 0);
+        tendrils.push(pivot);
+      }
+      anims.push((t, ph) => {
+        const s = 1 + 0.08 * Math.sin(t * 3 + ph);
+        bell.scale.setScalar(s);
+        eye.scale.setScalar(0.9 + 0.2 * Math.sin(t * 5 + ph));
+        tendrils.forEach((p, i) => (p.rotation.x = Math.sin(t * 2 + ph + i) * 0.25));
+      });
+      break;
+    }
+    case 1: {
+      // 這い手 (crawler): a low armoured body on jointed legs, with bone claws
+      M(root, G("cr-body", () => new THREE.BoxGeometry(2.0, 0.62, 2.7)), HULL, 0, 0, 0);
+      M(root, G("cr-plate", () => new THREE.BoxGeometry(1.6, 0.18, 2.2)), BONE, 0, 0.4, 0);
+      M(root, G("cr-head", () => new THREE.BoxGeometry(1.0, 0.5, 0.8)), HULL, 0, 0.1, 1.55);
+      for (const x of [-0.25, 0.25]) M(root, G("cr-eye", () => new THREE.SphereGeometry(0.14, 8, 6)), acc(col, 2.4), x, 0.15, 1.97);
+      for (const x of [-0.45, 0.45]) M(root, G("cr-claw", () => new THREE.ConeGeometry(0.2, 0.75, 5)), BONE, x, -0.1, 2.05, PI / 2, 0, 0);
+      const legs = [];
+      for (let i = 0; i < 6; i++) {
+        const side = i < 3 ? 1 : -1;
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.95, -0.1, (i % 3 - 1) * 0.95);
+        root.add(pivot);
+        M(pivot, G("cr-leg", () => new THREE.CylinderGeometry(0.09, 0.06, 1.6, 5)), RUST, side * 0.55, -0.4, 0, 0, 0, -side * 0.8);
+        M(pivot, G("cr-shin", () => new THREE.CylinderGeometry(0.06, 0.04, 1.4, 5)), HULL, side * 1.2, -1.2, 0, 0, 0, side * 0.5);
+        legs.push({ pivot, side, i });
+      }
+      anims.push((t, ph) => {
+        for (const l of legs) l.pivot.rotation.z = l.side * (0.18 + 0.16 * Math.sin(t * 9 + ph + l.i * 1.05));
+      });
+      break;
+    }
+    case 2: {
+      // 狙撃手 (sniper): a slim body with a long barrel and a single lens
+      M(root, G("sn-body", () => new THREE.CylinderGeometry(0.55, 0.75, 3.4, 8)), HULL, 0, 0, 0, PI / 2, 0, 0);
+      for (const z of [-1, 0, 1]) M(root, G("sn-ring", () => new THREE.TorusGeometry(0.62, 0.08, 6, 16)), BONE, 0, 0, z);
+      M(root, G("sn-barrel", () => new THREE.CylinderGeometry(0.08, 0.11, 4.6, 8)), RUST, 0, 0, 2.8, PI / 2, 0, 0);
+      const tip = M(root, G("sn-tip", () => new THREE.SphereGeometry(0.2, 10, 8)), acc(col, 2.6), 0, 0, 5.1);
+      const lens = M(root, G("sn-lens", () => new THREE.SphereGeometry(0.32, 12, 10)), acc(col, 2.0), 0, 0.5, 1.3);
+      for (const x of [-0.9, 0.9]) M(root, G("sn-arm", () => new THREE.BoxGeometry(0.12, 0.12, 1.9)), HULL, x, -0.3, -0.3, 0, 0, x > 0 ? 0.5 : -0.5);
+      anims.push((t, ph) => {
+        tip.scale.setScalar(0.8 + 0.4 * Math.max(0, Math.sin(t * 2.5 + ph)));
+        lens.scale.setScalar(0.9 + 0.15 * Math.sin(t * 4 + ph));
+      });
+      break;
+    }
+    case 3: {
+      // 重衝 (heavy): an armoured slab on treads with two shoulder cannons
+      M(root, G("hv-body", () => new THREE.BoxGeometry(3.0, 2.2, 2.8)), HULL, 0, 0, 0);
+      M(root, G("hv-top", () => new THREE.BoxGeometry(3.3, 0.6, 3.1)), BONE, 0, 1.3, 0);
+      M(root, G("hv-shield", () => new THREE.BoxGeometry(2.4, 1.2, 0.35)), BONE, 0, 0.2, 1.55);
+      for (const x of [-1.6, 1.6]) M(root, G("hv-cannon", () => new THREE.CylinderGeometry(0.42, 0.5, 2.6, 8)), RUST, x, 0.3, 1.7, PI / 2, 0, 0);
+      const vents = [];
+      for (const x of [-1.52, 1.52]) vents.push(M(root, G("hv-vent", () => new THREE.BoxGeometry(0.12, 1.2, 1.2)), acc(col, 1.6), x, 0, 0));
+      M(root, G("hv-tread", () => new THREE.BoxGeometry(3.4, 0.5, 3.4)), RUST, 0, -1.2, 0);
+      anims.push((t, ph) => {
+        vents.forEach((v, i) => (v.scale.y = 0.7 + 0.5 * Math.max(0, Math.sin(t * 3 + ph + i * PI))));
+        root.position.y = Math.sin(t * 1.6 + ph) * 0.12;
+      });
+      break;
+    }
+    case 4: {
+      // 幻影 (mirage): a flickering shard of light inside two rotating shells
+      const core = M(root, G("mi-core", () => new THREE.OctahedronGeometry(1.1, 0)), acc(col, 1.8, true), 0, 0, 0);
+      const shell = M(root, G("mi-shell", () => new THREE.IcosahedronGeometry(2.0, 1)), wire(col), 0, 0, 0);
+      const ring = M(root, G("mi-ring", () => new THREE.TorusGeometry(1.7, 0.05, 6, 32)), acc(col, 1.5, true), 0, 0, 0, PI / 2.4, 0, 0);
+      const wisps = [];
+      for (let i = 0; i < 3; i++) {
+        const p = new THREE.Group();
+        root.add(p);
+        M(p, G("mi-wisp", () => new THREE.TetrahedronGeometry(0.3, 0)), acc(col, 2.0), 2.6, 0, 0);
+        wisps.push(p);
+      }
+      anims.push((t, ph) => {
+        core.material.opacity = 0.45 + 0.35 * Math.sin(t * 13 + ph);
+        shell.rotation.y = t * 0.6 + ph;
+        shell.rotation.x = t * 0.3;
+        ring.rotation.z = -t * 1.1;
+        wisps.forEach((p, i) => (p.rotation.y = t * 1.4 + ph + i * TAU / 3));
+      });
+      break;
+    }
+    case 5: {
+      // 続啼 (mother, boss): a bell-shaped hulk with a lit mouth and children orbiting it
+      const bell = M(root, G("ma-bell", () => {
+        const pts = [
+          new THREE.Vector2(0.4, -4), new THREE.Vector2(1.6, -3), new THREE.Vector2(2.6, -1),
+          new THREE.Vector2(3.2, 1.5), new THREE.Vector2(3.6, 3), new THREE.Vector2(3.0, 4.5),
+        ];
+        const g = new THREE.LatheGeometry(pts, 20);
+        g.rotateX(PI / 2);
+        return g;
+      }), HULL, 0, 0, 0);
+      M(root, G("ma-mouth", () => new THREE.CircleGeometry(3.0, 24)), acc(col, 1.4), 0, 0, 4.55);
+      M(root, G("ma-ring1", () => new THREE.TorusGeometry(2.2, 0.12, 6, 24)), BONE, 0, 0, 1.5);
+      M(root, G("ma-ring2", () => new THREE.TorusGeometry(2.6, 0.1, 6, 24)), BONE, 0, 0, -1.0);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * TAU + 0.4;
+        M(root, G("ma-cable", () => new THREE.CylinderGeometry(0.08, 0.05, 4, 5)), RUST, Math.cos(a) * 2.2, -5.2, Math.sin(a) * 1.2);
+      }
+      const orbit = new THREE.Group();
+      root.add(orbit);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU;
+        M(orbit, G("ma-child", () => new THREE.SphereGeometry(0.28, 8, 6)), acc(col, 2.0), Math.cos(a) * 4.6, Math.sin(a) * 4.6, 0.5);
+      }
+      const halo = M(root, G("ma-halo", () => new THREE.TorusGeometry(5.2, 0.1, 6, 48)), acc(col, 1.0), 0, 0, 0, PI / 2, 0, 0);
+      const mouth = root.children.find((c) => c.geometry && c.geometry.type === "CircleGeometry");
+      anims.push((t, ph) => {
+        orbit.rotation.z = t * 0.6 + ph;
+        halo.rotation.z = -t * 0.3;
+        if (mouth) mouth.scale.setScalar(0.92 + 0.08 * Math.sin(t * 2.2 + ph));
+        bell.rotation.y = Math.sin(t * 0.4 + ph) * 0.05;
+      });
+      break;
+    }
+    case 6: {
+      // 双哭声 (twin, boss): two linked hulls with glowing eye-rings, swaying together
+      const pairs = [];
+      for (const x of [-2.6, 2.6]) {
+        const g = new THREE.Group();
+        g.position.x = x;
+        root.add(g);
+        M(g, G("tw-body", () => new THREE.IcosahedronGeometry(2.2, 1)), HULL, 0, 0, 0);
+        M(g, G("tw-ring", () => new THREE.TorusGeometry(1.35, 0.14, 8, 24)), BONE, 0, 0, 1.3);
+        const eye = M(g, G("tw-eye", () => new THREE.SphereGeometry(0.6, 12, 10)), acc(col, 2.0), 0, 0, 1.4);
+        pairs.push({ g, eye });
+      }
+      M(root, G("tw-bridge", () => new THREE.BoxGeometry(3.4, 0.5, 0.6)), RUST, 0, 0.6, 0);
+      M(root, G("tw-bridge2", () => new THREE.BoxGeometry(2.6, 0.3, 0.4)), BONE, 0, -0.9, 0.3);
+      const halo = M(root, G("tw-halo", () => new THREE.TorusGeometry(5.0, 0.14, 6, 48)), acc(col, 1.0), 0, 0, 0);
+      anims.push((t, ph) => {
+        pairs.forEach((p, i) => {
+          p.eye.material.emissiveIntensity = 1.2 + 1.6 * (0.5 + 0.5 * Math.sin(t * 3 + ph + i * PI));
+          p.g.rotation.y = Math.sin(t * 0.7 + ph + i * PI) * 0.35;
+        });
+        halo.rotation.z = t * 0.25;
+        halo.rotation.x = Math.PI / 2 + Math.sin(t * 0.5) * 0.2;
+      });
+      break;
+    }
+    default: {
+      // 心核の残滓 (core, boss): a dark crystal, a wire shell, shards circling it
+      const crystal = M(root, G("co-crystal", () => new THREE.OctahedronGeometry(3.0, 0)), acc(col, 0.9, false, 0x1d0a2a), 0, 0, 0);
+      const shell = M(root, G("co-shell", () => new THREE.IcosahedronGeometry(4.3, 1)), wire(col), 0, 0, 0);
+      const shards = new THREE.Group();
+      root.add(shards);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU;
+        M(shards, G("co-shard", () => new THREE.TetrahedronGeometry(0.9, 0)), acc(col, 1.6), Math.cos(a) * 6.2, Math.sin(a * 2) * 1.6, Math.sin(a) * 6.2);
+      }
+      const halos = [
+        M(root, G("co-halo", () => new THREE.TorusGeometry(6.0, 0.12, 6, 48)), acc(col, 1.2), 0, 0, 0, PI / 2.2, 0, 0),
+        M(root, G("co-halo2", () => new THREE.TorusGeometry(5.2, 0.1, 6, 48)), acc(col, 1.2), 0, 0, 0, 0, PI / 3, 0),
+      ];
+      anims.push((t, ph) => {
+        crystal.rotation.y = t * 0.4 + ph;
+        crystal.rotation.x = Math.sin(t * 0.3) * 0.2;
+        shell.rotation.y = -t * 0.25;
+        shards.rotation.y = t * 0.7 + ph;
+        shards.rotation.x = Math.sin(t * 0.5) * 0.3;
+        halos[0].rotation.z = t * 0.5;
+        halos[1].rotation.y = -t * 0.35;
+      });
+    }
+  }
+  return { root, anim: (t, ph) => anims.forEach((f) => f(t, ph)) };
+
+  function M(parent, geometry, material, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+    const m = new THREE.Mesh(geometry, material);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    m.scale.set(sx, sy, sz);
+    parent.add(m);
+    return m;
+  }
 }
 
-const ENEMY_GEOMETRY = [
-  () => new THREE.IcosahedronGeometry(1.7, 1),
-  () => new THREE.BoxGeometry(2.2, 1.0, 2.6),
-  () => coneZ(1.3, 3.4),
-  () => new THREE.DodecahedronGeometry(2.6, 0),
-  () => new THREE.TetrahedronGeometry(1.6, 0),
-  () => new THREE.IcosahedronGeometry(5.5, 1),
-  () => new THREE.OctahedronGeometry(4.5, 0),
-  () => new THREE.IcosahedronGeometry(6.5, 2),
-];
+// ---------- scene ----------
 
 export class Scene3D {
   constructor(canvas) {
@@ -47,7 +242,7 @@ export class Scene3D {
     this.renderer.setClearColor(0x03040a, 1);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x05060d, 0.0028);
+    this.scene.fog = new THREE.FogExp2(0x05060d, 0.0024);
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.1, 2000);
     this.scene.add(this.camera); // the viewmodel hangs off the camera
 
@@ -57,15 +252,18 @@ export class Scene3D {
     this.flash = 0;
     this.fovBoost = 0;
     this.shake = 0;
+    this.areaSector = -1;
 
-    this.entMeshes = new Map();
-    this.geoCache = ENEMY_GEOMETRY.map((f) => f());
+    this.entRecs = new Map();
+    this.geos = new Map();
     this.shocks = [];
     this.dummy = new THREE.Object3D();
 
     this.buildLights();
     this.buildStars();
-    this.buildRing();
+    this.areaGroup = new THREE.Group();
+    this.scene.add(this.areaGroup);
+    this.buildDebris();
     this.buildCore();
     this.buildBullets();
     this.buildPicks();
@@ -111,41 +309,100 @@ export class Scene3D {
     this.scene.add(new THREE.Points(geo, mat));
   }
 
-  buildRing() {
-    // the ring (and its wreckage) is scaled to the sector's combat area
-    this.ringGroup = new THREE.Group();
-    this.scene.add(this.ringGroup);
-    this.ringScale = -1;
-    // the ring itself: a dim red warning loop
-    const torus = new THREE.Mesh(
-      new THREE.TorusGeometry(RING_BASE, 0.9, 8, 240),
-      new THREE.MeshBasicMaterial({ color: 0xff3344, transparent: true, opacity: 0.35 })
-    );
-    torus.rotation.x = Math.PI / 2;
-    this.ringGroup.add(torus);
+  /** The combat wedge for a sector: a lit floor, the red rim, and warning walls on the edges. */
+  buildArea(g) {
+    const half = arcHalf(g);
+    const R = ARENA_R;
+    const full = half >= PI - 1e-9;
+    for (const c of [...this.areaGroup.children]) {
+      this.areaGroup.remove(c);
+      c.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      });
+    }
 
-    // wreckage along the ring (decoration; not solid)
-    const n = 760;
-    const geo = new THREE.BoxGeometry(1, 1, 1);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.15 });
-    const mesh = new THREE.InstancedMesh(geo, mat, n);
+    // the rim
+    const N = full ? 200 : Math.max(40, Math.round(half * 90));
+    const rim = [];
+    for (let i = 0; i <= N; i++) {
+      const phi = -half + (2 * half * i) / N;
+      rim.push(new THREE.Vector3(R * Math.sin(phi), 0, R * Math.cos(phi)));
+    }
+    if (full) rim.pop();
+    const rimGeo = new THREE.BufferGeometry().setFromPoints(rim);
+    const rimLine = full
+      ? new THREE.LineLoop(rimGeo, new THREE.LineBasicMaterial({ color: 0xff3344, transparent: true, opacity: 0.75 }))
+      : new THREE.Line(rimGeo, new THREE.LineBasicMaterial({ color: 0xff3344, transparent: true, opacity: 0.75 }));
+    this.areaGroup.add(rimLine);
+
+    // the floor of the wedge: a fan from the centre to the rim
+    const fan = [new THREE.Vector3(0, -0.5, 0), ...rim.map((p) => new THREE.Vector3(p.x, -0.5, p.z))];
+    const idx = [];
+    for (let i = 1; i < fan.length - 1; i++) idx.push(0, i, i + 1);
+    const floorGeo = new THREE.BufferGeometry().setFromPoints(fan);
+    floorGeo.setIndex(idx);
+    this.areaGroup.add(
+      new THREE.Mesh(
+        floorGeo,
+        new THREE.MeshBasicMaterial({ color: 0x8a1a28, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false })
+      )
+    );
+
+    // the edge walls of a partial area
+    if (!full) {
+      for (const sgn of [-1, 1]) {
+        const phi = sgn * half;
+        const wall = new THREE.Mesh(
+          new THREE.PlaneGeometry(R, WALL_H),
+          new THREE.MeshBasicMaterial({ color: 0xff3344, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false })
+        );
+        wall.position.set((R / 2) * Math.sin(phi), 0, (R / 2) * Math.cos(phi));
+        wall.rotation.y = phi - PI / 2;
+        this.areaGroup.add(wall);
+        const edge = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(R * Math.sin(phi), 0, R * Math.cos(phi))]),
+          new THREE.LineBasicMaterial({ color: 0xff3344, transparent: true, opacity: 0.6 })
+        );
+        this.areaGroup.add(edge);
+      }
+    }
+    this.areaSector = g.sector;
+    this.rebuildDebris(g);
+  }
+
+  buildDebris() {
+    this.debris = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.15 }),
+      760
+    );
+    this.scene.add(this.debris);
+  }
+
+  /** Wreckage lies along the rim of the combat area, and inside the wedge only. */
+  rebuildDebris(g) {
+    const half = arcHalf(g);
+    const full = half >= PI - 1e-9;
     const d = new THREE.Object3D();
     const c = new THREE.Color();
-    for (let i = 0; i < n; i++) {
-      const a = this.rng() * TAU;
-      const r = RING_BASE + (this.rng() - 0.5) * 110;
-      d.position.set(Math.cos(a) * r, (this.rng() - 0.5) * 70, Math.sin(a) * r);
-      d.rotation.set(this.rng() * 6, this.rng() * 6, this.rng() * 6);
-      const s = 0.6 + Math.pow(this.rng(), 3) * 7;
-      d.scale.set(s * (0.6 + this.rng()), s * (0.4 + this.rng() * 0.6), s);
+    const rng = mulberry32(900 + g.sector);
+    for (let i = 0; i < 760; i++) {
+      const a = full ? rng() * TAU : (rng() * 2 - 1) * (half + 0.12);
+      const r = ARENA_R * (0.92 + rng() * 0.28);
+      d.position.set(Math.sin(a) * r, (rng() - 0.5) * 90, Math.cos(a) * r);
+      d.rotation.set(rng() * 6, rng() * 6, rng() * 6);
+      const s = 0.6 + Math.pow(rng(), 3) * 7;
+      d.scale.set(s * (0.6 + rng()), s * (0.4 + rng() * 0.6), s);
       d.updateMatrix();
-      mesh.setMatrixAt(i, d.matrix);
-      const g = 0.18 + this.rng() * 0.22;
-      c.setRGB(g, g * 0.95, g * 0.9);
-      mesh.setColorAt(i, c);
+      this.debris.setMatrixAt(i, d.matrix);
+      const gray = 0.18 + rng() * 0.22;
+      c.setRGB(gray, gray * 0.95, gray * 0.9);
+      this.debris.setColorAt(i, c);
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    this.ringGroup.add(mesh);
+    this.debris.count = 760;
+    this.debris.instanceMatrix.needsUpdate = true;
+    if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
   }
 
   buildCore() {
@@ -155,12 +412,11 @@ export class Scene3D {
       new THREE.MeshStandardMaterial({ color: 0x2a1040, emissive: 0x8a3cff, emissiveIntensity: 1.3, roughness: 0.4, flatShading: true })
     );
     this.scene.add(this.core);
-    const halo = new THREE.Mesh(
+    this.coreHalo = new THREE.Mesh(
       new THREE.SphereGeometry(11, 24, 16),
       new THREE.MeshBasicMaterial({ color: 0x9a5cff, transparent: true, opacity: 0.08, depthWrite: false })
     );
-    this.coreHalo = halo;
-    this.scene.add(halo);
+    this.scene.add(this.coreHalo);
   }
 
   buildBullets() {
@@ -245,9 +501,44 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
   }
 
+  // ---------- geometry and materials for drones (cached, shared) ----------
+
+  geo(key, make) {
+    let g = this.geos.get(key);
+    if (!g) {
+      g = make();
+      this.geos.set(key, g);
+    }
+    return g;
+  }
+
+  /** A glowing accent material; `dark` overrides the body colour. */
+  accent(col, intensity, transparent = false, dark = 0x120c0c) {
+    const m = new THREE.MeshStandardMaterial({
+      color: dark,
+      emissive: new THREE.Color(col[0], col[1], col[2]),
+      emissiveIntensity: intensity,
+      roughness: 0.35,
+      transparent,
+      opacity: transparent ? 0.75 : 1,
+      flatShading: true,
+    });
+    return m;
+  }
+
+  wire(col) {
+    return new THREE.MeshBasicMaterial({
+      color: new THREE.Color(col[0], col[1], col[2]),
+      wireframe: true,
+      transparent: true,
+      opacity: 0.55,
+    });
+  }
+
   // ---------- per-event effects ----------
 
   spark(x, y, z, color, count, speed) {
+    const pv = this.pv;
     for (let i = 0; i < count; i++) {
       const j = this.pcursor;
       this.pcursor = (this.pcursor + 1) % this.N;
@@ -255,7 +546,6 @@ export class Scene3D {
       const a = this.rng() * TAU;
       const s = Math.sqrt(1 - u * u);
       const sp = speed * (0.4 + this.rng() * 0.8);
-      const pv = this.pv;
       pv.p[j * 3] = x;
       pv.p[j * 3 + 1] = y;
       pv.p[j * 3 + 2] = z;
@@ -292,12 +582,7 @@ export class Scene3D {
 
   sync(g, dt, boostOn) {
     this.t += dt;
-    const scale = SECTOR_RADIUS[g.sector] / RING_BASE;
-    if (scale !== this.ringScale) {
-      this.ringScale = scale;
-      this.ringGroup.scale.setScalar(scale);
-      this.scene.fog.density = 0.0028 * (RING_BASE / SECTOR_RADIUS[g.sector]) ** 0.5;
-    }
+    if (g.sector !== this.areaSector) this.buildArea(g);
     this.shake = Math.max(0, this.shake - dt * 2);
     this.shake = Math.max(this.shake, g.shake);
 
@@ -325,13 +610,7 @@ export class Scene3D {
   updateCamera(g, boostOn, dt) {
     const a = aimOf(g.yaw, g.pitch);
     const u = upOf(g.yaw, g.pitch);
-    // roll the camera's up around the view axis
-    const c = Math.cos(g.roll);
-    const s = Math.sin(g.roll);
-    const cx = a.y * u.z - a.z * u.y;
-    const cy = a.z * u.x - a.x * u.z;
-    const cz = a.x * u.y - a.y * u.x;
-    this.camera.up.set(u.x * c + cx * s, u.y * c + cy * s, u.z * c + cz * s);
+    this.camera.up.set(u.x, u.y, u.z);
 
     const k = this.shake * 0.55;
     const sx = (Math.random() * 2 - 1) * k;
@@ -351,11 +630,10 @@ export class Scene3D {
     for (const e of g.ents) {
       if (e.hp <= 0) continue;
       seen.add(e.id);
-      let rec = this.entMeshes.get(e.id);
+      let rec = this.entRecs.get(e.id);
       if (!rec) {
-        rec = this.makeEnt(e.kind);
-        rec.born = this.t;
-        this.entMeshes.set(e.id, rec);
+        rec = this.makeEnt(e);
+        this.entRecs.set(e.id, rec);
         this.scene.add(rec.group);
       }
       const grp = rec.group;
@@ -363,51 +641,39 @@ export class Scene3D {
       const a = aimOf(e.yaw, e.pitch);
       grp.lookAt(e.px + a.x, e.py + a.y, e.pz + a.z);
       const born = Math.min(1, (this.t - rec.born) / 0.35);
-      const grow = 1 - Math.pow(1 - born, 3);
-      grp.scale.setScalar(Math.max(0.01, grow));
-      rec.mat.emissiveIntensity = 0.7 + 2.6 * e.flash;
-      rec.mat.color.copy(rec.base).lerp(rec.flashCol, e.flash * 0.6);
-      if (rec.ring) rec.ring.rotation.z += 0.02;
+      grp.scale.setScalar(Math.max(0.01, 1 - Math.pow(1 - born, 3)));
+      for (const m of rec.accents) m.emissiveIntensity = m.userData.base * (1 + 2.2 * e.flash);
+      rec.anim(this.t, rec.phase);
     }
-    for (const [id, rec] of this.entMeshes) {
+    for (const [id, rec] of this.entRecs) {
       if (!seen.has(id)) {
         this.scene.remove(rec.group);
-        rec.mat.dispose();
-        this.entMeshes.delete(id);
+        for (const m of rec.mats) m.dispose();
+        this.entRecs.delete(id);
       }
     }
   }
 
-  makeEnt(kind) {
-    const E = ENEMIES[kind];
-    const col = new THREE.Color(E.col[0], E.col[1], E.col[2]);
-    const base = col.clone().multiplyScalar(0.12);
-    const mat = new THREE.MeshStandardMaterial({
-      color: base.getHex(),
-      emissive: col,
-      emissiveIntensity: 0.9,
-      roughness: 0.35,
-      metalness: 0.25,
-      flatShading: true,
-    });
-    const group = new THREE.Group();
-    const mesh = new THREE.Mesh(this.geoCache[kind], mat);
-    group.add(mesh);
-    const wire = new THREE.LineSegments(
-      new THREE.WireframeGeometry(this.geoCache[kind]),
-      new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.55 })
-    );
-    group.add(wire);
-    let ring = null;
-    if (kind >= 5) {
-      ring = new THREE.Mesh(
-        new THREE.TorusGeometry(E.r * 1.35, 0.18, 6, 48),
-        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.7 })
-      );
-      ring.rotation.x = Math.PI / 2.4;
-      group.add(ring);
-    }
-    return { group, mat, base, flashCol: new THREE.Color(0xffffff), ring };
+  makeEnt(e) {
+    const kind = e.kind;
+    const acc = (col, intensity, transparent, dark) => {
+      const m = this.accent(col, intensity, transparent, dark);
+      m.userData.base = intensity;
+      rec.accents.push(m);
+      rec.mats.push(m);
+      return m;
+    };
+    const wire = (col) => {
+      const m = this.wire(col);
+      rec.mats.push(m);
+      return m;
+    };
+    const G = (name, make) => this.geo(`${kind}:${name}`, make);
+    const rec = { group: null, accents: [], mats: [], born: this.t, phase: e.id * 1.7, anim: () => {} };
+    const built = design(kind, G, acc, wire);
+    rec.group = built.root;
+    rec.anim = built.anim;
+    return rec;
   }
 
   updateBullets(g) {
@@ -476,7 +742,7 @@ export class Scene3D {
       }
       d.updateMatrix();
       this.parts.setMatrixAt(j, d.matrix);
-      if (pv.col) this.parts.setColorAt(j, this.partColor.setRGB(pv.col[j * 3], pv.col[j * 3 + 1], pv.col[j * 3 + 2]));
+      this.parts.setColorAt(j, this.partColor.setRGB(pv.col[j * 3], pv.col[j * 3 + 1], pv.col[j * 3 + 2]));
     }
     this.parts.instanceMatrix.needsUpdate = true;
     if (this.parts.instanceColor) this.parts.instanceColor.needsUpdate = true;

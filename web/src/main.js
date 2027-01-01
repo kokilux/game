@@ -332,7 +332,7 @@ function handleEvents(evs) {
         view.shot(e.w);
         break;
       case "eshot":
-        sfx.eshot(0);
+        sfx.eshot(0, e.bearing ?? 0);
         view.spark(e.x, e.y, e.z, 0xff5a5a, 5, 14);
         break;
       case "hit":

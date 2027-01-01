@@ -9,9 +9,18 @@
 
 export const PI = Math.PI;
 export const TAU = Math.PI * 2;
-/** Radius of the combat area in each sector (宙域). The outer rings are wider. */
-export const SECTOR_RADIUS = [200, 260, 330];
-export const arenaR = (g) => SECTOR_RADIUS[g.sector];
+/**
+ * The combat area is a wedge in front of the pilot's starting heading (world +Z),
+ * not a disc. Half-angles per sector (宙域):
+ *   第1宙域: 90°  (一面 — one face only)
+ *   第2宙域: 180° (half circle)
+ *   第3宙域: 360° (all around)
+ * The radius is the same everywhere.
+ */
+export const SECTOR_HALF_ARC = [Math.PI / 4, Math.PI / 2, Math.PI];
+export const ARENA_R = 280;
+export const arenaR = () => ARENA_R;
+export const arcHalf = (g) => SECTOR_HALF_ARC[g.sector];
 /** Distance of the drift cloud outside the arena: drones may drift this far past the edge. */
 const DRIFT = 40;
 export const SIM_DT = 1 / 60;
@@ -149,11 +158,13 @@ export const aimOf = (yaw, pitch) => {
   const cp = Math.cos(pitch);
   return { x: Math.sin(yaw) * cp, y: Math.sin(pitch), z: Math.cos(yaw) * cp };
 };
-export const rightOf = (yaw) => ({ x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) });
+/** The pilot's right, for a heading. Screen right = forward × up (the same as three.js's camera). */
+export const rightOf = (yaw) => ({ x: -Math.cos(yaw), y: 0, z: Math.sin(yaw) });
+/** The pilot's up: right × forward. */
 export function upOf(yaw, pitch) {
   const f = aimOf(yaw, pitch);
   const r = rightOf(yaw);
-  return { x: f.y * r.z - f.z * r.y, y: f.z * r.x - f.x * r.z, z: f.x * r.y - f.y * r.x };
+  return { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
 }
 
 // ---------- construction ----------
@@ -320,7 +331,7 @@ function enemyFire(g, e) {
     const L = len3(dx, dy, dz);
     pushBullet(g, e.px, e.py, e.pz, dx + j * L, dy + j * L * 0.5, dz + j * L, E.bspd, dmg, 1, k, 0, 0);
   }
-  g.evs.push({ t: "eshot", x: e.px, y: e.py, z: e.pz });
+  g.evs.push({ t: "eshot", x: e.px, y: e.py, z: e.pz, bearing: bearingOf(g, e.px, e.py, e.pz) });
 }
 
 // ---------- aim ----------
@@ -349,7 +360,7 @@ export function nearestToCrosshair(g) {
 
 function stepPlayer(g, inp, dt) {
   const { sens, invertY } = lookSettings(g);
-  g.yaw = angNorm(g.yaw + inp.mx * sens);
+  g.yaw = angNorm(g.yaw - inp.mx * sens);
   g.pitch = clampf(g.pitch + (invertY ? 1 : -1) * inp.my * sens, -1.45, 1.45);
 
   // Movement is on the flat ground plane: W/S follow the heading, not the pitch,
@@ -387,18 +398,12 @@ function stepPlayer(g, inp, dt) {
   g.py += g.vy * dt;
   g.pz += g.vz * dt;
 
-  const d = len3(g.px, g.py, g.pz);
   const R = arenaR(g);
-  if (d > R) {
-    const k = R / d;
-    g.px *= k; g.py *= k; g.pz *= k;
-    const dot = g.vx * g.px + g.vy * g.py + g.vz * g.pz;
-    if (dot > 0) {
-      g.vx -= (g.px * dot) / (R * R);
-      g.vy -= (g.py * dot) / (R * R);
-      g.vz -= (g.pz * dot) / (R * R);
-    }
-  }
+  const P = { x: g.px, y: g.py, z: g.pz };
+  const V = { x: g.vx, y: g.vy, z: g.vz };
+  clampArea(P, V, R, arcHalf(g));
+  g.px = P.x; g.py = P.y; g.pz = P.z;
+  g.vx = V.x; g.vy = V.y; g.vz = V.z;
 
   if (inp.weapon >= 1 && inp.weapon <= 3 && inp.weapon - 1 !== g.weapon) {
     g.weapon = inp.weapon - 1;
@@ -417,8 +422,43 @@ export function bearingOf(g, x, y, z) {
   const dx = x - g.px;
   const dz = z - g.pz;
   const fwd = dx * Math.sin(g.yaw) + dz * Math.cos(g.yaw);
-  const right = dx * Math.cos(g.yaw) - dz * Math.sin(g.yaw);
+  const r = rightOf(g.yaw);
+  const right = dx * r.x + dz * r.z;
   return Math.atan2(right, fwd);
+}
+
+/** Bearing of a world direction (angle φ in the xz plane, 0 = +Z) from the pilot's heading. */
+export const bearingOfDir = (g, phi) => angNorm(g.yaw - phi);
+
+/**
+ * Keeps a point inside the radius and inside the wedge. A point that crosses the
+ * wedge edge is put back on the edge; velocity that pushes it outward is removed.
+ * `p` and `v` are {x, y, z} objects and are changed in place.
+ */
+export function clampArea(p, v, R, half) {
+  const d = Math.hypot(p.x, p.y, p.z);
+  if (d > R) {
+    const k = R / d;
+    p.x *= k; p.y *= k; p.z *= k;
+    const dot = (v.x * p.x + v.y * p.y + v.z * p.z) / (R * R);
+    if (dot > 0) {
+      v.x -= p.x * dot; v.y -= p.y * dot; v.z -= p.z * dot;
+    }
+  }
+  if (half < PI) {
+    const rel = angNorm(Math.atan2(p.x, p.z));
+    if (Math.abs(rel) > half) {
+      const edge = Math.sign(rel) * half;
+      const rh = Math.hypot(p.x, p.z);
+      p.x = rh * Math.sin(edge);
+      p.z = rh * Math.cos(edge);
+      const ex = Math.sin(edge);
+      const ez = Math.cos(edge);
+      const dot = v.x * ex + v.z * ez;
+      v.x = dot * ex;
+      v.z = dot * ez;
+    }
+  }
 }
 
 export function hurtPlayer(g, dmg, ox = g.px, oy = g.py, oz = g.pz) {
@@ -455,18 +495,16 @@ export function rankOf(g) {
 
 function spawnEnt(g, kind) {
   const E = ENEMIES[kind];
-  const a = rnd(g) * TAU;
-  const b = (rnd(g) - 0.5) * PI;
-  const rad = 70 + rnd(g) * 90;
+  // newcomers enter from the rim of the combat wedge, inside its angle
+  const half = arcHalf(g);
+  const a = (rnd(g) * 2 - 1) * half;
   const fire0 = 1 + rnd(g) * 1.5;
   const orb0 = rnd(g) * TAU;
-  const x = g.px + Math.cos(a) * Math.cos(b) * rad;
-  const y = g.py + Math.sin(b) * rad * 0.6;
-  const z = g.pz + Math.sin(a) * Math.cos(b) * rad;
-  // keep newcomers inside the combat area, whatever the pilot's position
-  const R = arenaR(g) - 8;
-  const dc = len3(x, y, z);
-  const k = dc > R ? R / dc : 1;
+  const rr = arenaR(g) * (0.72 + rnd(g) * 0.22);
+  const x = Math.sin(a) * rr;
+  const y = (rnd(g) - 0.5) * 90;
+  const z = Math.cos(a) * rr;
+  const k = 1;
   const hp = E.hp * diff(g).hp * (1 + 0.12 * g.sector + 0.05 * g.wave);
   g.ents.push({
     id: g.nextId++,
@@ -536,11 +574,12 @@ function stepEnt(g, e, dt, snapshot) {
   e.px += e.vx * dt;
   e.py += e.vy * dt;
   e.pz += e.vz * dt;
-  const dc = len3(e.px, e.py, e.pz);
-  if (dc > arenaR(g) + DRIFT) {
-    const k = (arenaR(g) + DRIFT) / dc;
-    e.px *= k; e.py *= k; e.pz *= k;
-  }
+  // drones stay in the combat wedge (the drift margin is only radial)
+  const EP = { x: e.px, y: e.py, z: e.pz };
+  const EV = { x: e.vx, y: e.vy, z: e.vz };
+  clampArea(EP, EV, arenaR(g) + DRIFT, arcHalf(g));
+  e.px = EP.x; e.py = EP.y; e.pz = EP.z;
+  e.vx = EV.x; e.vy = EV.y; e.vz = EV.z;
   e.yaw = Math.atan2(nx, nz);
   e.pitch = Math.atan2(ny, Math.sqrt(nx * nx + nz * nz));
 
