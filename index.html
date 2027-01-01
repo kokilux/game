@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SHATTERBELT — 砕帯回収戦記</title>
+<script type="importmap">
+{ "imports": { "three": "./node_modules/three/build/three.module.js" } }
+</script>
+<style>
+  :root { --cy:#66f0ff; --gold:#ffc24a; --red:#ff3344; --ink:#e8eefc; }
+  html,body { margin:0; height:100%; background:#03040a; color:var(--ink);
+    font-family: "Hiragino Sans","Yu Gothic","Noto Sans JP",system-ui,sans-serif; overflow:hidden; user-select:none; }
+  canvas#view { position:fixed; inset:0; width:100%; height:100%; display:block; cursor:crosshair; }
+  .ov { position:fixed; inset:0; display:none; }
+  .ov.on { display:block; }
+  .panel { position:absolute; background:rgba(5,7,16,.82); border:1px solid rgba(102,240,255,.25);
+    border-radius:10px; padding:18px 22px; box-shadow:0 0 40px rgba(102,240,255,.08); }
+  button { font:inherit; color:var(--ink); background:rgba(102,240,255,.08); border:1px solid rgba(102,240,255,.4);
+    border-radius:6px; padding:8px 14px; cursor:pointer; }
+  button:hover:not(:disabled) { background:rgba(102,240,255,.22); }
+  button:disabled { opacity:.35; cursor:default; }
+  button.on { background:rgba(255,194,74,.2); border-color:var(--gold); }
+
+  /* title */
+  #title .panel { left:50%; top:50%; transform:translate(-50%,-50%); width:min(680px,92vw); text-align:center; }
+  #title h1 { margin:4px 0 2px; font-size:52px; letter-spacing:.18em; color:#fff;
+    text-shadow:0 0 24px rgba(255,51,68,.55), 0 0 2px #fff; }
+  #title .sub { color:var(--cy); letter-spacing:.3em; font-size:14px; }
+  #title p { line-height:1.85; color:#b9c6e2; font-size:14px; text-align:left; }
+  .row { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin:12px 0; }
+  .hint { color:#7f8bab; font-size:12px; line-height:1.7; }
+
+  /* HUD */
+  #hud { position:fixed; inset:0; pointer-events:none; display:none; }
+  #hud.on { display:block; }
+  .hud-tl { position:absolute; left:18px; top:14px; line-height:1.5; }
+  .hud-tl .sec { color:var(--cy); font-size:13px; letter-spacing:.12em; }
+  .hud-tl .wave { font-size:22px; font-weight:700; }
+  .hud-tl .score { font-size:26px; font-variant-numeric:tabular-nums; text-shadow:0 0 12px rgba(255,194,74,.35); }
+  .hud-tr { position:absolute; right:18px; top:14px; text-align:right; font-variant-numeric:tabular-nums; }
+  .combo { font-size:30px; color:var(--gold); font-weight:800; text-shadow:0 0 14px rgba(255,194,74,.6); }
+  .combo small { font-size:13px; color:#d9b56a; display:block; letter-spacing:.1em; }
+  .combo-bar { width:180px; height:4px; background:rgba(255,255,255,.12); margin:4px 0 0 auto; border-radius:2px; }
+  .combo-bar i { display:block; height:100%; background:var(--gold); width:0; border-radius:2px; }
+  .hud-bl { position:absolute; left:18px; bottom:18px; width:300px; }
+  .bar { height:12px; background:rgba(255,255,255,.1); border-radius:3px; overflow:hidden; margin:4px 0 10px; }
+  .bar i { display:block; height:100%; width:100%; background:linear-gradient(90deg,#ff3344,#ff8a5c); transition:width .12s; }
+  .bar.en i { background:linear-gradient(90deg,#3c8cff,#66f0ff); }
+  .lbl { font-size:12px; letter-spacing:.12em; color:#9fb0d6; }
+  .hud-br { position:absolute; right:18px; bottom:18px; text-align:right; width:300px; }
+  .wname { font-size:15px; color:var(--cy); }
+  .cd { height:6px; background:rgba(255,255,255,.1); border-radius:3px; overflow:hidden; margin:6px 0 2px; }
+  .cd i { display:block; height:100%; width:100%; background:var(--cy); }
+  #xhair { position:fixed; left:50%; top:50%; width:26px; height:26px; margin:-13px 0 0 -13px; pointer-events:none; }
+  #xhair::before,#xhair::after { content:""; position:absolute; background:rgba(255,255,255,.85); }
+  #xhair::before { left:12px; top:0; width:2px; height:26px; }
+  #xhair::after { top:12px; left:0; height:2px; width:26px; }
+  #xhair i { position:absolute; inset:7px; border:1px solid rgba(102,240,255,.6); border-radius:50%; transition:all .08s; }
+  #xhair.hit i { border-color:var(--gold); transform:scale(1.35); }
+  #msg { position:fixed; left:50%; top:22%; transform:translateX(-50%); font-size:18px; letter-spacing:.08em;
+    color:#fff; text-shadow:0 0 10px rgba(0,0,0,.9); transition:opacity .3s; white-space:nowrap; }
+  #boss { position:fixed; left:50%; top:14px; transform:translateX(-50%); width:min(460px,60vw); text-align:center; display:none; }
+  #boss .n { color:#ffb3d9; letter-spacing:.2em; font-size:13px; }
+  #boss .bar { margin:4px 0 0; height:8px; }
+  #boss .bar i { background:linear-gradient(90deg,#ff3ea5,#ff9ad2); }
+  #dmg { position:fixed; inset:0; pointer-events:none; opacity:0;
+    background:radial-gradient(ellipse at center, transparent 55%, rgba(255,30,60,.55) 100%); transition:opacity .35s; }
+  #pop { position:fixed; inset:0; pointer-events:none; overflow:hidden; }
+  .pop { position:absolute; transform:translate(-50%,-50%); font-weight:800; font-variant-numeric:tabular-nums;
+    text-shadow:0 0 10px rgba(0,0,0,.9); animation:pop .9s ease-out forwards; white-space:nowrap; }
+  @keyframes pop { from { opacity:1; margin-top:0 } to { opacity:0; margin-top:-46px } }
+  #banner { position:fixed; left:50%; top:38%; transform:translate(-50%,-50%); font-size:40px; font-weight:900;
+    letter-spacing:.14em; text-shadow:0 0 24px rgba(255,51,68,.7); opacity:0; transition:opacity .25s; white-space:nowrap; pointer-events:none; }
+  #toasts { position:fixed; right:18px; top:120px; width:340px; pointer-events:none; }
+  .toast { background:rgba(5,7,16,.88); border-left:3px solid var(--gold); padding:10px 12px; margin-bottom:8px;
+    font-size:13px; line-height:1.6; border-radius:4px; animation:fadein .3s ease; }
+  .toast b { color:var(--gold); }
+  @keyframes fadein { from { opacity:0; transform:translateX(20px) } to { opacity:1; transform:none } }
+
+  /* hangar */
+  #hangar .panel { left:50%; top:50%; transform:translate(-50%,-50%); width:min(760px,94vw); max-height:90vh; overflow:auto; }
+  #hangar h2 { margin:0 0 4px; letter-spacing:.14em; font-size:24px; }
+  .up { display:flex; align-items:center; gap:12px; padding:8px 10px; border:1px solid rgba(255,255,255,.08);
+    border-radius:8px; margin:6px 0; }
+  .up .k { width:26px; text-align:center; color:var(--gold); font-weight:800; }
+  .up .t { flex:1; }
+  .up .t b { font-size:15px; }
+  .up .t span { display:block; font-size:12px; color:#9fb0d6; }
+  .lv { font-size:16px; letter-spacing:2px; color:var(--gold); min-width:50px; }
+  .cost { min-width:76px; text-align:right; color:#d9e4ff; font-variant-numeric:tabular-nums; }
+  #hmsg { min-height:20px; color:#ff8a8a; font-size:13px; margin-top:6px; }
+
+  /* pause / end */
+  #pause .panel { left:50%; top:50%; transform:translate(-50%,-50%); width:min(720px,94vw); max-height:88vh; overflow:auto; }
+  #pause h2, #end h2 { margin:0 0 8px; letter-spacing:.14em; }
+  .logs { font-size:13px; line-height:1.75; }
+  .logs div { border-bottom:1px solid rgba(255,255,255,.06); padding:4px 0; }
+  .logs .lock { color:#5a6483; }
+  #end .panel { left:50%; top:50%; transform:translate(-50%,-50%); width:min(560px,92vw); text-align:center; }
+  #end .rank { font-size:92px; font-weight:900; line-height:1; color:var(--gold); text-shadow:0 0 30px rgba(255,194,74,.5); }
+  #end .stats { font-variant-numeric:tabular-nums; line-height:1.9; color:#cfd9f5; }
+  #clear .grade { font-size:96px; font-weight:900; line-height:1; text-align:center; text-shadow:0 0 30px currentColor; }
+  #clear .crow { display:flex; justify-content:space-between; gap:40px; padding:7px 0; border-bottom:1px solid rgba(102,240,255,.12);
+    font-variant-numeric:tabular-nums; min-width:400px; }
+  #clear .crow span { color:#7f8bab; }
+  #clear .crow b { font-weight:700; }
+  #clear .crow small { color:#7f8bab; font-weight:400; }
+  #title details { margin-top:10px; text-align:left; }
+  #title summary { cursor:pointer; color:#7f8bab; font-size:12px; text-align:center; }
+  #lockHint { position:fixed; left:50%; bottom:22%; transform:translateX(-50%); display:none;
+    background:rgba(5,7,16,.85); border:1px solid rgba(102,240,255,.4); border-radius:8px; padding:10px 16px;
+    font-size:14px; pointer-events:none; white-space:nowrap; }
+  #settings .panel { left:50%; top:50%; transform:translate(-50%,-50%); width:min(560px,92vw); }
+  #settings h2 { margin:0 0 12px; letter-spacing:.14em; }
+  .set { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:10px 0;
+    border-bottom:1px solid rgba(255,255,255,.08); }
+  .set span { font-size:14px; }
+  .set small { display:block; color:#7f8bab; font-size:12px; }
+  input[type=range] { width:220px; accent-color:#66f0ff; }
+  input[type=checkbox] { width:20px; height:20px; accent-color:#66f0ff; }
+  /* direction cues */
+  #radar { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); width:190px; height:190px;
+    display:none; pointer-events:none; }
+  #arrows { position:fixed; inset:0; pointer-events:none; }
+  .arrow { position:absolute; transform:translate(-50%,-50%); text-align:center; font-size:12px;
+    font-weight:700; text-shadow:0 0 6px #000; }
+  .arrow i { display:block; width:0; height:0; margin:0 auto 2px; border-left:9px solid transparent;
+    border-right:9px solid transparent; border-bottom:16px solid currentColor; transform-origin:50% 60%; }
+  .arrow span { display:block; white-space:nowrap; }
+  #dirHit { position:fixed; inset:0; pointer-events:none; opacity:0; }
+  #dirHit i { position:absolute; left:50%; top:50%; width:26vmin; height:50vmin; margin-left:-13vmin; margin-top:-50vmin;
+    transform-origin:50% 100%; background:linear-gradient(to top, rgba(255,40,60,0), rgba(255,40,60,0.85)); }
+  #edgeWarn { position:fixed; left:50%; top:calc(50% + 120px); transform:translateX(-50%); display:none;
+    color:#ff8a8a; font-weight:700; letter-spacing:.08em; text-shadow:0 0 8px #000; pointer-events:none; white-space:nowrap; text-align:center; }
+  #edgeArrow { display:block; font-size:30px; line-height:1; }
+  #err { position:fixed; left:0; right:0; bottom:0; background:#5a0010; color:#fff; padding:8px; font-size:12px; display:none; white-space:pre-wrap; z-index:99; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud">
+  <div class="hud-tl">
+    <div class="sec" id="secName"></div>
+    <div class="wave" id="waveTxt"></div>
+    <div class="lbl" id="leftTxt"></div>
+    <div class="score" id="scoreTxt">0</div>
+  </div>
+  <div class="hud-tr">
+    <div class="combo" id="comboTxt"></div>
+    <div class="combo-bar"><i id="comboBar"></i></div>
+    <div class="lbl" style="margin-top:12px">破片 <span id="shardTxt" style="color:var(--gold)">0</span></div>
+  </div>
+  <div class="hud-bl">
+    <div class="lbl">機体 HP <span id="hpTxt"></span></div>
+    <div class="bar"><i id="hpBar"></i></div>
+    <div class="lbl">エネルギー</div>
+    <div class="bar en"><i id="enBar"></i></div>
+  </div>
+  <div class="hud-br">
+    <div class="wname" id="wName"></div>
+    <div class="lbl">連射準備</div>
+    <div class="cd"><i id="cdBar"></i></div>
+    <div class="lbl" style="margin-top:8px">1 2 3 ・ ホイール：兵装 ／ Space：射撃 ／ Shift：ブースト ／ R F：上下 ／ Esc：停止</div>
+  </div>
+</div>
+<div id="xhair"><i></i></div>
+<div id="boss"><div class="n" id="bossName"></div><div class="bar"><i id="bossBar"></i></div></div>
+<div id="msg"></div>
+<div id="banner"></div>
+<div id="dmg"></div>
+<div id="pop"></div>
+<div id="toasts"></div>
+
+<div id="title" class="ov on">
+  <div class="panel">
+    <div class="sub">砕帯回収戦記</div>
+    <h1>SHATTERBELT</h1>
+    <div class="row" id="diffRow"></div>
+    <div class="row"><button id="startBtn" style="padding:12px 34px;font-size:17px">出撃</button>
+      <button id="settingsBtnTitle">設定</button></div>
+    <div class="row"><button id="newSeed">新しいシード</button><span class="hint" id="seedTxt"></span></div>
+    <details>
+      <summary>あらすじ・操作</summary>
+      <div class="hint" style="margin-top:8px">
+      西暦2319年。宇宙都市「グランド・リング」が崩落し、残骸の帯「砕帯」が残った。<br>
+      マウス：照準 ／ W A S D：移動 ／ R F：上昇 下降<br>
+      左クリック・Space：射撃 ／ Shift：ブースト ／ 1 2 3・ホイール：兵装<br>
+      Esc：一時停止 ／ Enter：出撃 ／ タイトルで 1 2 3：難易度
+      </div>
+    </details>
+  </div>
+</div>
+
+<div id="hangar" class="ov">
+  <div class="panel">
+    <h2>格納庫</h2>
+    <div class="hint">破片で機体を強化する。数字キーまたはクリックで購入。Enter / Space で次の宙域へ出撃。</div>
+    <div style="margin:10px 0"><span class="lbl">破片</span> <span id="hShards" style="color:var(--gold);font-size:20px;font-weight:800"></span>
+      <span class="hint" style="margin-left:14px" id="hWave"></span></div>
+    <div id="hList"></div>
+    <div id="hmsg"></div>
+    <div class="row"><button id="dockBtn" style="padding:10px 28px;font-size:16px">出撃（Enter）</button></div>
+  </div>
+</div>
+
+<div id="clear" class="ov">
+  <div class="panel" style="left:50%;top:50%;transform:translate(-50%,-50%);text-align:center">
+    <div class="hint" id="clrSub"></div>
+    <h2 id="clrTitle" style="margin:4px 0"></h2>
+    <div class="grade" id="clrGrade"></div>
+    <div id="clrStats" style="margin:10px auto 16px;display:inline-block;text-align:left"></div>
+    <div class="row"><button id="clrBtn" style="padding:10px 28px;font-size:16px">格納庫へ（Enter）</button></div>
+  </div>
+</div>
+
+<div id="pause" class="ov">
+  <div class="panel">
+    <h2>一時停止</h2>
+    <div class="row"><button id="resumeBtn">再開（Esc）</button><button id="settingsBtnPause">設定</button><button id="quitBtn">タイトルへ（T）</button></div>
+    <h2 style="margin-top:14px;font-size:16px">回収記録 <span id="logCount" class="hint"></span></h2>
+    <div class="logs" id="logList"></div>
+  </div>
+</div>
+
+<div id="end" class="ov">
+  <div class="panel">
+    <h2 id="endTitle"></h2>
+    <div class="rank" id="endRank"></div>
+    <div class="stats" id="endStats"></div>
+    <div class="row"><button id="retryBtn">再挑戦（Enter）</button><button id="titleBtn">タイトル（T）</button></div>
+  </div>
+</div>
+
+<div id="settings" class="ov">
+  <div class="panel">
+    <h2>設定</h2>
+    <div class="set"><span>マウス感度<small>照準の速さ。低いほど細かく狙える</small></span>
+      <div><input type="range" id="sensRange" min="0.3" max="2.5" step="0.05"> <span id="sensVal"></span></div></div>
+    <div class="set"><span>上下を反転<small>マウスを前に引くと上を向く</small></span>
+      <input type="checkbox" id="invertChk"></div>
+    <div class="set"><span>照準補助<small>照準が敵に重なると少し減速し、弾が敵へ僅かに寄る</small></span>
+      <input type="checkbox" id="assistChk"></div>
+    <div class="row"><button id="settingsBack">戻る（Esc）</button></div>
+  </div>
+</div>
+
+<canvas id="radar" width="380" height="380"></canvas>
+<div id="arrows"></div>
+<div id="dirHit"><i></i></div>
+<div id="edgeWarn"><span id="edgeArrow">▲</span><br>宙域の境界：中心へ戻れ</div>
+
+<div id="lockHint">画面をクリックして照準を有効にする（Esc で一時停止）</div>
+<div id="err"></div>
+
+<script type="module" src="./web/src/main.js"></script>
+</body>
+</html>
