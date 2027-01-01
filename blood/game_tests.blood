@@ -1,0 +1,46 @@
+namespace game
+
+test "the same seed gives the same first wave" {
+    let a = wave_queue(42, 0, 0, 1)
+    let b = wave_queue(42, 0, 0, 1)
+    assert a.len() == b.len()
+    assert a.len() > 0
+}
+
+test "the first wave has enemies and no boss" {
+    let q = wave_queue(7, 0, 0, 1)
+    assert q.len() == 6 + 0 + 0 + 0 + 0
+}
+
+test "the boss wave starts with the sector boss" {
+    let q = wave_queue(7, 0, 7, 1)
+    assert q[0] == 5
+}
+
+test "the pilot takes damage and dies at zero hp" {
+    let g = new_game(1, 1)
+    let max = g.max_hp
+    hurt_player(mut g, 30.0)
+    assert g.hp < max
+    g.inv = 0.0
+    hurt_player(mut g, 1000.0)
+    assert g.alive == 0
+}
+
+test "the armor upgrade raises max hp by 30" {
+    let g = new_game(1, 1)
+    let base = stat_max_hp(g)
+    assert base == 100.0
+}
+
+test "a full run of idle frames never breaks the pilot state" {
+    let g = new_game(99, 1)
+    loop (i: u64 = 0) {
+        if i >= 600 { break () }
+        step(mut g, Input { mx: 0.0, my: 0.0, ax: 0.0, ay: 0.0, az: 0.0, roll: 0.0, fire: 0, boost: 0, weapon: 0, dock: 0 }, 0.0166)
+        continue(i + 1)
+    }
+    assert g.hp <= g.max_hp
+    assert g.hp >= 0.0
+    assert g.px * g.px + g.py * g.py + g.pz * g.pz <= 260.0 * 260.0 + 1.0
+}

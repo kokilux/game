@@ -1,0 +1,14 @@
+{
+  "name": "shatterbelt",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SHATTERBELT - a 3D arena shooter whose game logic is written in the Blood language.",
+  "scripts": {
+    "blood:check": "node tools/blood.mjs check",
+    "blood:test": "node tools/blood.mjs test"
+  },
+  "devDependencies": {
+    "@sigmasd/blood-wasm": "0.0.29"
+  }
+}

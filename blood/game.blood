@@ -1,0 +1,1304 @@
+namespace game
+
+// ============================================================================
+// SHATTERBELT（シャッターベルト）  --  砕帯回収戦記
+//
+// A 3D arena shooter. This file is the whole game: the world, the weapons,
+// the drones, the waves, the upgrades, the difficulty and the lore. It has no
+// input or output of its own; the host feeds it an `Input` and reads a `View`.
+//
+//   new_game(seed, diff) -> Game
+//   step(game, input, dt) -> Game
+//   view(game)            -> View
+//
+// Blood 0.0.29. No services, no failures: the game is pure computation, so the
+// same seed and the same inputs always give the same run.
+// ============================================================================
+
+// ---------- math ----------
+
+pub const PI: f64 = 3.141592653589793
+pub const TAU: f64 = 6.283185307179586
+pub const ARENA_R: f64 = 260.0
+
+pub fn clampf(x: f64, lo: f64, hi: f64) -> f64 { std.num.clamp(x, lo, hi) }
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+pub fn len3(x: f64, y: f64, z: f64) -> f64 { std.f64.sqrt(x * x + y * y + z * z) }
+
+pub fn ang_norm(a: f64) -> f64 {
+    loop (a: f64 = a) {
+        if a > PI { continue(a - TAU) }
+        if a < -PI { continue(a + TAU) }
+        break a
+    }
+}
+
+pub fn ang_diff(a: f64, b: f64) -> f64 { ang_norm(a - b) }
+
+/// Whether the sphere at `c` with radius `r` is hit by the segment `a`..`b`.
+pub fn seg_hit(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, r: f64) -> bool {
+    let dx = bx - ax
+    let dy = by - ay
+    let dz = bz - az
+    let l2 = dx * dx + dy * dy + dz * dz
+    let t = if l2 > 0.000001 {
+        clampf(((cx - ax) * dx + (cy - ay) * dy + (cz - az) * dz) / l2, 0.0, 1.0)
+    } else {
+        0.0
+    }
+    let px = ax + dx * t - cx
+    let py = ay + dy * t - cy
+    let pz = az + dz * t - cz
+    px * px + py * py + pz * pz <= r * r
+}
+
+// ---------- splitmix64 ----------
+
+@derive(Copy)
+pub struct Draw { v: u64, s: u64 }
+
+@overflow(wrap)
+pub fn draw_next(s: u64) -> Draw {
+    let s1 = s + 11400714819323198485
+    let z = s1
+    let z1 = (z ^ (z >> 30)) * 13787848793156543929
+    let z2 = (z1 ^ (z1 >> 27)) * 10723151780598845931
+    Draw { v: z2 ^ (z2 >> 31), s: s1 }
+}
+
+pub fn draw_unit(d: Draw) -> f64 { (d.v.to_f64()) * 0.00000000000000000054210108624275221700372640043497 }
+
+pub fn draw_below(d: Draw, n: u64) -> u64 { d.v % n }
+
+// ---------- types ----------
+
+@derive(Copy)
+pub struct V3 { x: f64, y: f64, z: f64 }
+
+@derive(Copy)
+pub struct Ent {
+    p: V3
+    v: V3
+    q: V3
+    yaw: f64
+    pitch: f64
+    hp: f64
+    max_hp: f64
+    kind: u64
+    t: f64
+    seed: u64
+    r: f64
+    fire: f64
+    state: u64
+    flash: f64
+    orb: f64
+}
+
+@derive(Copy)
+pub struct Bullet {
+    p: V3
+    v: V3
+    q: V3
+    life: f64
+    dmg: f64
+    from: u64
+    kind: u64
+    homing: f64
+    aoe: f64
+}
+
+@derive(Copy)
+pub struct Pick { p: V3, v: V3, n: u64, t: f64 }
+
+@derive(Copy)
+pub struct Input {
+    mx: f64
+    my: f64
+    ax: f64
+    ay: f64
+    az: f64
+    roll: f64
+    fire: u64
+    boost: u64
+    weapon: u64
+    dock: u64
+}
+
+pub enum Ev {
+    Shot { w: u64, x: f64, y: f64, z: f64 }
+    EShot { x: f64, y: f64, z: f64 }
+    Hit { kind: u64, x: f64, y: f64, z: f64, dmg: f64 }
+    Kill { kind: u64, x: f64, y: f64, z: f64, score: u64, shards: u64 }
+    Boom { size: f64, x: f64, y: f64, z: f64 }
+    PlayerHit { dmg: f64 }
+    PlayerDead { score: u64 }
+    WaveStart { sector: u64, wave: u64 }
+    WaveClear { sector: u64, wave: u64, bonus: u64, nodmg: u64 }
+    SectorClear { sector: u64, bonus: u64 }
+    BossSpawn { boss: u64 }
+    BossDead { boss: u64, score: u64 }
+    Shard { n: u64 }
+    Log { id: u64 }
+    Upgrade { id: u64, level: u64, cost: u64 }
+    Deny { why: str }
+    Dock {}
+    GameOver { score: u64, rank: str }
+    Victory { score: u64, rank: str }
+}
+
+pub struct Game {
+    rs: u64
+    px: f64
+    py: f64
+    pz: f64
+    vx: f64
+    vy: f64
+    vz: f64
+    yaw: f64
+    pitch: f64
+    roll: f64
+    hp: f64
+    max_hp: f64
+    en: f64
+    max_en: f64
+    weapon: u64
+    cool: f64
+    alive: u64
+    inv: f64
+    boost: f64
+    ents: Vec<Ent>
+    bulls: Vec<Bullet>
+    picks: Vec<Pick>
+    sector: u64
+    wave: u64
+    phase: u64
+    phase_t: f64
+    queue: Vec<u64>
+    qi: u64
+    spawn_t: f64
+    boss: u64
+    shards: u64
+    score: u64
+    combo: u64
+    combo_t: f64
+    best: u64
+    ups: Vec<u64>
+    logs: Vec<u64>
+    diff: u64
+    seed: u64
+    kills: u64
+    shots: u64
+    hits: u64
+    time: f64
+    calm: f64
+    nodmg: u64
+    shake: f64
+    hitstop: f64
+    msg: str
+    msg_t: f64
+    evs: Vec<Ev>
+}
+
+pub struct View {
+    px: f64
+    py: f64
+    pz: f64
+    vx: f64
+    vy: f64
+    vz: f64
+    yaw: f64
+    pitch: f64
+    roll: f64
+    hp: f64
+    max_hp: f64
+    en: f64
+    max_en: f64
+    weapon: u64
+    cool: f64
+    alive: u64
+    inv: f64
+    ents: Vec<Ent>
+    bulls: Vec<Bullet>
+    picks: Vec<Pick>
+    sector: u64
+    wave: u64
+    phase: u64
+    left: u64
+    boss: u64
+    shards: u64
+    score: u64
+    combo: u64
+    combo01: f64
+    ups: Vec<u64>
+    logs: Vec<u64>
+    diff: u64
+    msg: str
+    msg_t: f64
+    shake: f64
+    hitstop: f64
+    time: f64
+    evs: Vec<Ev>
+}
+
+pub struct Save {
+    sector: u64
+    wave: u64
+    shards: u64
+    score: u64
+    best: u64
+    kills: u64
+    diff: u64
+    seed: u64
+    ups: Vec<u64>
+    logs: Vec<u64>
+}
+
+// ---------- weapons ----------
+
+pub fn wep_name(w: u64) -> str {
+    match w {
+        0 => "パルス・スピア"
+        1 => "スラッグ・スピッター"
+        2 => "ホーミング・バースト"
+        _ => "未知"
+    }
+}
+
+pub fn wep_dmg(w: u64) -> f64 { match w { 0 => 14.0, 1 => 9.0, 2 => 34.0, _ => 10.0 } }
+pub fn wep_rate(w: u64) -> f64 { match w { 0 => 6.5, 1 => 1.5, 2 => 1.05, _ => 5.0 } }
+pub fn wep_speed(w: u64) -> f64 { match w { 0 => 130.0, 1 => 78.0, 2 => 58.0, _ => 100.0 } }
+pub fn wep_pellets(w: u64) -> u64 { match w { 0 => 1, 1 => 6, 2 => 1, _ => 1 } }
+pub fn wep_spread(w: u64) -> f64 { match w { 0 => 0.006, 1 => 0.11, 2 => 0.012, _ => 0.01 } }
+pub fn wep_homing(w: u64) -> f64 { match w { 2 => 7.0, _ => 0.0 } }
+pub fn wep_aoe(w: u64) -> f64 { match w { 2 => 6.0, _ => 0.0 } }
+
+// ---------- drones ----------
+
+pub fn ent_name(k: u64) -> str {
+    match k {
+        0 => "哭声（コクセイ）"
+        1 => "這い手（クロウラー）"
+        2 => "狙撃手（スナイパー）"
+        3 => "重衝（ブルド）"
+        4 => "幻影（ミラージュ）"
+        5 => "続啼（マター）"
+        6 => "双哭声（ツイン）"
+        7 => "心核の残滓（コア）"
+        _ => "未知"
+    }
+}
+
+pub fn ent_col(k: u64) -> V3 {
+    match k {
+        0 => V3 { x: 1.0, y: 0.35, z: 0.30 }
+        1 => V3 { x: 1.0, y: 0.62, z: 0.20 }
+        2 => V3 { x: 0.45, y: 0.85, z: 1.0 }
+        3 => V3 { x: 0.85, y: 0.45, z: 1.0 }
+        4 => V3 { x: 0.70, y: 1.0, z: 0.60 }
+        5 => V3 { x: 1.0, y: 0.25, z: 0.55 }
+        6 => V3 { x: 1.0, y: 0.55, z: 0.90 }
+        _ => V3 { x: 0.75, y: 0.30, z: 1.0 }
+    }
+}
+
+pub fn ent_hp(k: u64) -> f64 {
+    match k {
+        0 => 26.0
+        1 => 16.0
+        2 => 24.0
+        3 => 100.0
+        4 => 18.0
+        5 => 950.0
+        6 => 1500.0
+        _ => 2400.0
+    }
+}
+
+pub fn ent_spd(k: u64) -> f64 {
+    match k {
+        0 => 9.0
+        1 => 16.0
+        2 => 7.0
+        3 => 4.6
+        4 => 12.5
+        5 => 5.0
+        6 => 11.0
+        _ => 6.5
+    }
+}
+
+pub fn ent_acc(k: u64) -> f64 {
+    match k {
+        0 => 15.0
+        1 => 34.0
+        2 => 9.0
+        3 => 6.0
+        4 => 24.0
+        5 => 7.0
+        6 => 22.0
+        _ => 9.0
+    }
+}
+
+pub fn ent_r(k: u64) -> f64 {
+    match k {
+        0 => 1.7
+        1 => 1.4
+        2 => 1.5
+        3 => 2.6
+        4 => 1.4
+        5 => 5.5
+        6 => 4.5
+        _ => 6.5
+    }
+}
+
+pub fn ent_score(k: u64) -> u64 {
+    match k {
+        0 => 100
+        1 => 120
+        2 => 160
+        3 => 260
+        4 => 190
+        5 => 3000
+        6 => 5000
+        _ => 9000
+    }
+}
+
+/// Preferred distance from the pilot.
+pub fn ent_want(k: u64) -> f64 {
+    match k {
+        0 => 22.0
+        1 => 0.0
+        2 => 55.0
+        3 => 28.0
+        4 => 26.0
+        5 => 30.0
+        6 => 24.0
+        _ => 28.0
+    }
+}
+
+/// Seconds between shots; 0 means it does not shoot.
+pub fn ent_rof(k: u64) -> f64 {
+    match k {
+        0 => 1.7
+        1 => 0.0
+        2 => 2.4
+        3 => 3.0
+        4 => 1.3
+        5 => 1.4
+        6 => 1.1
+        _ => 1.0
+    }
+}
+
+pub fn ent_bspd(k: u64) -> f64 {
+    match k {
+        0 => 30.0
+        2 => 50.0
+        3 => 32.0
+        4 => 38.0
+        5 => 26.0
+        6 => 34.0
+        _ => 30.0
+    }
+}
+
+pub fn ent_bdmg(k: u64) -> f64 {
+    match k {
+        0 => 8.0
+        2 => 13.0
+        3 => 9.0
+        4 => 6.0
+        5 => 10.0
+        6 => 9.0
+        _ => 12.0
+    }
+}
+
+// ---------- upgrades ----------
+
+pub fn up_name(id: u64) -> str {
+    match id {
+        0 => "装甲プレート"
+        1 => "冷却ユニット"
+        2 => "増幅コア"
+        3 => "磁石コア"
+        4 => "推進スラスタ"
+        5 => "連結コンボ"
+        6 => "採掘機"
+        7 => "修復ドローン"
+        8 => "偏向盾"
+        _ => "探知機"
+    }
+}
+
+pub fn up_desc(id: u64) -> str {
+    match id {
+        0 => "最大HP +30"
+        1 => "連射速度 +15%"
+        2 => "与ダメージ +15%"
+        3 => "回収半径 +40%"
+        4 => "速度 +12% / エネルギー +20"
+        5 => "コンボ持続 +35%"
+        6 => "破片取得 +25%"
+        7 => "ウェーブ攻略時にHP 20% 修復"
+        8 => "被ダメージ -10%"
+        _ => "スコア +20%"
+    }
+}
+
+pub fn up_base(id: u64) -> u64 {
+    match id {
+        0 => 30
+        1 => 40
+        2 => 50
+        3 => 25
+        4 => 35
+        5 => 30
+        6 => 45
+        7 => 60
+        8 => 45
+        _ => 40
+    }
+}
+
+pub fn up_cost(id: u64, level: u64) -> u64 { up_base(id) * (level + 1) }
+pub fn up_max() -> u64 { 3 }
+
+// ---------- difficulty ----------
+
+pub fn diff_name(d: u64) -> str {
+    match d {
+        0 => "観測（イージー）"
+        1 => "回収（ノーマル）"
+        _ => "真相（ハード）"
+    }
+}
+
+pub fn diff_hp(d: u64) -> f64 { match d { 0 => 0.8, 1 => 1.0, _ => 1.35 } }
+pub fn diff_dmg(d: u64) -> f64 { match d { 0 => 0.7, 1 => 1.0, _ => 1.45 } }
+pub fn diff_aggro(d: u64) -> f64 { match d { 0 => 0.85, 1 => 1.0, _ => 1.2 } }
+pub fn diff_count(d: u64) -> u64 { match d { 2 => 1, _ => 0 } }
+
+// ---------- logs ----------
+
+pub fn log_text(id: u64) -> str {
+    match id {
+        0 => "【回収記録 00】西暦2319年。グランド・リングの崩落から二十年。残骸回収船カスアリの航海士として、私は砕帯に入った。"
+        1 => "【回収記録 01】リングの住民は百二十万人だった。崩落の後、生きている者を見た者はいない。"
+        2 => "【回収記録 02】崩落の原因は不明のままだ。動力炉の暴走とも、構造疲労とも言われるが、どの記録も途中で途切れている。"
+        3 => "【回収記録 03】残骸から漏れる信号を、私たちは「血音」と呼ぶ。深夜の砕帯で、それが聞こえるという者がいる。"
+        4 => "【回収記録 04】リングの保安ドローンの群れは「哭声」と呼ばれる。血音に導かれるように、近づく者を狙う。"
+        5 => "【回収記録 05】心核はリングの中央にあった。今も沈黙したまま、かすかな灯りをともしている。"
+        6 => "【回収記録 06】砕けた破片は心核の欠片だ。触れると、遠い歌のような音が鼓膜に響く。"
+        7 => "【回収記録 07】老大尉の日記にはこうある。「砕帯は、沈んだ者たちの記憶を抱いている」"
+        8 => "【回収記録 08】砕帯の深層で働いた作業員に、原因不明の衰弱が増えている。血音との関係が疑われている。"
+        9 => "【回収記録 09】崩落の三十分前、リングの全照明が七秒間だけ赤に変わった。観測記録にはそう残っている。"
+        10 => "【回収記録 10】海野カナタは心核の調査チームにいた。生きているなら、まだ砕帯のどこかにいるはずだ。"
+        11 => "【回収記録 11】深層の残骸は、まるで誰かが輪の形に並べたように整然としている。誰が、何のために。"
+        12 => "【回収記録 12】血音は聞こえるだけではない。計器を狂わせ、航法を狂わせ、やがて人の判断を狂わせる。"
+        13 => "【回収記録 13】私が撃つのは、もうドローンではないのかもしれない。かつてリングを守った警備機だ。そう言い聞かせて引き金を引く。"
+        14 => "【回収記録 14】続啼（マター）は母とも呼ばれる。その周囲には、いつも子である哭声が群れている。"
+        15 => "【回収記録 15】双哭声（ツイン）は二つの声を重ねて啼く。聞いた者は、誰かが二人で泣いているようだと言う。"
+        16 => "【回収記録 16】心核の残滓（コア）は、意思を持っているように見える。そしてそれは、私たちを拒んでいる。"
+        17 => "【回収記録 17】もしこの記録が誰かの手に渡るなら。砕帯の底で、照明が再び赤に変わらないことを願いたい。"
+        18 => "【回収記録 18】崩落の原因が、ようやく分かった。心核は眠ってなどいなかった。リングの全員の声を聞いていた。"
+        19 => "【回収記録 19】ありがとう。砕帯は、あなたの帰還を待っている。"
+        _ => "【未知の記録】"
+    }
+}
+
+// ---------- player stats ----------
+
+pub fn stat_max_hp(g: Game) -> f64 { 100.0 + 30.0 * (g.ups[0].to_f64()) }
+pub fn stat_dmg(g: Game) -> f64 { 1.0 + 0.15 * (g.ups[2].to_f64()) }
+pub fn stat_rate(g: Game) -> f64 { 1.0 + 0.15 * (g.ups[1].to_f64()) }
+pub fn stat_magnet(g: Game) -> f64 { 8.0 * (1.0 + 0.4 * (g.ups[3].to_f64())) }
+pub fn stat_speed(g: Game) -> f64 { 34.0 * (1.0 + 0.12 * (g.ups[4].to_f64())) }
+pub fn stat_energy(g: Game) -> f64 { 100.0 + 20.0 * (g.ups[4].to_f64()) }
+pub fn stat_combo(g: Game) -> f64 { 3.0 * (1.0 + 0.35 * (g.ups[5].to_f64())) }
+pub fn stat_shard(g: Game) -> f64 { 1.0 + 0.25 * (g.ups[6].to_f64()) }
+pub fn stat_repair(g: Game) -> f64 { 0.2 * (g.ups[7].to_f64()) }
+pub fn stat_armor(g: Game) -> f64 { clampf(1.0 - 0.1 * (g.ups[8].to_f64()), 0.6, 1.0) }
+pub fn stat_score(g: Game) -> f64 { 1.0 + 0.2 * (g.ups[9].to_f64()) }
+
+// ---------- construction ----------
+
+fn blank_ups() -> Vec<u64> { Vec.filled<u64>(10, 0) }
+
+pub fn new_game(seed: u64, diff: u64) -> Game {
+    let g = Game {
+        rs: seed
+        px: 0.0
+        py: 0.0
+        pz: 0.0
+        vx: 0.0
+        vy: 0.0
+        vz: 0.0
+        yaw: 0.0
+        pitch: 0.0
+        roll: 0.0
+        hp: 100.0
+        max_hp: 100.0
+        en: 100.0
+        max_en: 100.0
+        weapon: 0
+        cool: 0.0
+        alive: 1
+        inv: 0.0
+        boost: 0.0
+        ents: Vec.new<Ent>()
+        bulls: Vec.new<Bullet>()
+        picks: Vec.new<Pick>()
+        sector: 0
+        wave: 0
+        phase: 0
+        phase_t: 0.0
+        queue: Vec.new<u64>()
+        qi: 0
+        spawn_t: 0.0
+        boss: 0
+        shards: 0
+        score: 0
+        combo: 0
+        combo_t: 0.0
+        best: 0
+        ups: blank_ups()
+        logs: Vec.new<u64>()
+        diff: diff
+        seed: seed
+        kills: 0
+        shots: 0
+        hits: 0
+        time: 0.0
+        calm: 0.0
+        nodmg: 1
+        shake: 0.0
+        hitstop: 0.0
+        msg: "砕帯への侵入を開始"
+        msg_t: 4.0
+        evs: Vec.new<Ev>()
+    }
+    g.max_hp = stat_max_hp(g)
+    g.hp = g.max_hp
+    g.max_en = stat_energy(g)
+    g.en = g.max_en
+    unlock_log(mut g, 0)
+    start_wave(mut g)
+    g
+}
+
+// ---------- logging ----------
+
+pub fn unlock_log(mut g: Game, id: u64) {
+    if g.logs.contains(id) { return }
+    g.logs.push(id)
+    g.evs.push(Ev.Log { id: id })
+}
+
+pub fn say(mut g: Game, move s: str, t: f64) {
+    g.msg = s
+    g.msg_t = t
+}
+
+// ---------- wave generation ----------
+
+pub fn is_boss_wave(wave: u64) -> bool { wave >= 7 }
+
+pub fn boss_of(sector: u64) -> u64 { 5 + sector }
+
+/// The spawn queue for one wave, from the seed so a run can be replayed.
+pub fn wave_queue(seed: u64, sector: u64, wave: u64, diff: u64) -> Vec<u64> {
+    let d0 = draw_next(seed + sector * 7919 + wave * 104729)
+    let rs = d0.s
+    let out = Vec.new<u64>()
+    if is_boss_wave(wave) {
+        out.push(boss_of(sector))
+        let adds = 3 + sector
+        loop (i: u64 = 0) {
+            if i >= adds { break () }
+            let dd = draw_next(rs)
+            rs = dd.s
+            out.push(draw_below(dd, 3))
+            continue(i + 1)
+        }
+        return out
+    }
+    let n = 6 + wave * 2 + sector * 4 + diff_count(diff)
+    let pool = 2 + sector
+    loop (i: u64 = 0) {
+        if i >= n { break () }
+        let dd = draw_next(rs)
+        rs = dd.s
+        let k = draw_below(dd, pool)
+        out.push(clampu(k, 0, 4))
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn clampu(x: u64, lo: u64, hi: u64) -> u64 { std.num.clamp(x, lo, hi) }
+
+pub fn start_wave(mut g: Game) {
+    g.queue = wave_queue(g.seed, g.sector, g.wave, g.diff)
+    g.qi = 0
+    g.spawn_t = 1.2
+    g.phase = 0
+    g.phase_t = 0.0
+    g.nodmg = 1
+    g.boss = 0
+    let w = g.wave
+    let s = g.sector
+    if is_boss_wave(w) {
+        say(mut g, "警告：大型反応 ${s + 1}-${w + 1}", 4.0)
+        g.evs.push(Ev.BossSpawn { boss: boss_of(s) })
+    } else {
+        say(mut g, "Wave ${w + 1} / 8", 3.0)
+        g.evs.push(Ev.WaveStart { sector: s, wave: w })
+    }
+}
+
+// ---------- firing ----------
+
+pub fn aim_of(yaw: f64, pitch: f64) -> V3 {
+    let cp = pitch.cos()
+    V3 { x: yaw.sin() * cp, y: pitch.sin(), z: yaw.cos() * cp }
+}
+
+pub fn right_of(yaw: f64) -> V3 { V3 { x: yaw.cos(), y: 0.0, z: -yaw.sin() } }
+
+pub fn up_of(yaw: f64, pitch: f64) -> V3 {
+    let f = aim_of(yaw, pitch)
+    let r = right_of(yaw)
+    V3 { x: f.y * r.z - f.z * r.y, y: f.z * r.x - f.x * r.z, z: f.x * r.y - f.y * r.x }
+}
+
+pub fn push_bullet(mut g: Game, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, spd: f64, dmg: f64, from: u64, kind: u64, homing: f64, aoe: f64) {
+    let l = len3(dx, dy, dz)
+    if l < 0.000001 { return }
+    let s = spd / l
+    g.bulls.push(Bullet {
+        p: V3 { x: x, y: y, z: z }
+        v: V3 { x: dx * s, y: dy * s, z: dz * s }
+        q: V3 { x: x, y: y, z: z }
+        life: 3.0
+        dmg: dmg
+        from: from
+        kind: kind
+        homing: homing
+        aoe: aoe
+    })
+}
+
+pub fn fire_weapon(mut g: Game, w: u64) {
+    let a = aim_of(g.yaw, g.pitch)
+    let r = right_of(g.yaw)
+    let u = up_of(g.yaw, g.pitch)
+    let d = draw_next(g.rs)
+    g.rs = d.s
+    let n = wep_pellets(w)
+    let spread = wep_spread(w)
+    let dmg = wep_dmg(w) * stat_dmg(g)
+    let spd = wep_speed(w)
+    let homing = wep_homing(w)
+    let aoe = wep_aoe(w)
+    loop (i: u64 = 0) {
+        if i >= n { break () }
+        let a1 = (draw_unit(d) - 0.5) * 2.0 * spread
+        let a2 = (draw_unit(d) - 0.5) * 2.0 * spread
+        let dx = a.x + r.x * a1 + u.x * a2
+        let dy = a.y + r.y * a1 + u.y * a2
+        let dz = a.z + r.z * a1 + u.z * a2
+        push_bullet(mut g, g.px + a.x * 2.0, g.py + a.y * 2.0, g.pz + a.z * 2.0, dx, dy, dz, spd, dmg, 0, w, homing, aoe)
+        continue(i + 1)
+    }
+    g.shots += 1
+    g.evs.push(Ev.Shot { w: w, x: g.px, y: g.py, z: g.pz })
+}
+
+pub fn enemy_fire(mut g: Game, e: Ent) {
+    let a = aim_of(g.yaw, g.pitch)
+    let dx = g.px - e.p.x
+    let dy = g.py - e.p.y
+    let dz = g.pz - e.p.z
+    let spd = ent_bspd(e.kind)
+    let d = draw_next(g.rs)
+    g.rs = d.s
+    let aggro = diff_aggro(g.diff) * relief(g)
+    if e.kind == 3 {
+        loop (i: u64 = 0) {
+            if i >= 5 { break () }
+            let t = (i.to_f64()) / 4.0 - 0.5
+            let ca = (t * 0.5).cos()
+            let sa = (t * 0.5).sin()
+            let bx = dx * ca - dz * sa
+            let bz = dx * sa + dz * ca
+            push_bullet(mut g, e.p.x, e.p.y, e.p.z, bx, dy, bz, spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 3, 0.0, 0.0)
+            continue(i + 1)
+        }
+    } else if e.kind == 5 {
+        loop (i: u64 = 0) {
+            if i >= 12 { break () }
+            let t = (i.to_f64()) * TAU / 12.0 + e.t
+            push_bullet(mut g, e.p.x, e.p.y, e.p.z, t.cos(), -0.15, t.sin(), spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 5, 0.0, 0.0)
+            continue(i + 1)
+        }
+    } else if e.kind == 6 {
+        let b = draw_below(d, 4)
+        let t = (b.to_f64()) * TAU / 4.0 + e.t * 0.7
+        push_bullet(mut g, e.p.x, e.p.y, e.p.z, dx + t.cos() * 12.0, dy, dz + t.sin() * 12.0, spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 6, 0.0, 0.0)
+    } else if e.kind == 7 {
+        loop (i: u64 = 0) {
+            if i >= 8 { break () }
+            let t = (i.to_f64()) * TAU / 8.0 + e.t * 0.4
+            push_bullet(mut g, e.p.x, e.p.y, e.p.z, t.cos(), (draw_unit(d) - 0.5) * 0.6, t.sin(), spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 7, 3.0, 0.0)
+            continue(i + 1)
+        }
+        push_bullet(mut g, e.p.x, e.p.y, e.p.z, dx, dy, dz, spd * 0.8, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 7, 0.0, 0.0)
+    } else {
+        let err = (1.0 - 0.85 * aggro) * 0.9
+        let j = (draw_unit(d) - 0.5) * err
+        push_bullet(mut g, e.p.x, e.p.y, e.p.z, dx + j * len3(dx, dy, dz), dy + j * len3(dx, dy, dz) * 0.5, dz + j * len3(dx, dy, dz), spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, e.kind, 0.0, 0.0)
+    }
+    g.evs.push(Ev.EShot { x: e.p.x, y: e.p.y, z: e.p.z })
+}
+
+/// How much the game eases off when the pilot is nearly dead.
+pub fn relief(g: Game) -> f64 {
+    if g.calm > 20.0 { return 1.12 }
+    if g.hp < g.max_hp * 0.3 && g.calm > 4.0 { return 0.78 }
+    1.0
+}
+
+// ---------- player ----------
+
+pub fn step_player(mut g: Game, inp: Input, dt: f64) {
+    let sens = 0.0022
+    g.yaw = ang_norm(g.yaw - inp.mx * sens)
+    g.pitch = clampf(g.pitch - inp.my * sens, -1.45, 1.45)
+    g.roll = ang_norm(g.roll + inp.roll * 2.4 * dt)
+    let f = aim_of(g.yaw, g.pitch)
+    let r = right_of(g.yaw)
+    let u = up_of(g.yaw, g.pitch)
+    let wx = r.x * inp.ax + u.x * inp.ay + f.x * inp.az
+    let wy = r.y * inp.ax + u.y * inp.ay + f.y * inp.az
+    let wz = r.z * inp.ax + u.z * inp.ay + f.z * inp.az
+    let wl = len3(wx, wy, wz)
+    let nx = if wl > 0.001 { wx / wl } else { 0.0 }
+    let ny = if wl > 0.001 { wy / wl } else { 0.0 }
+    let nz = if wl > 0.001 { wz / wl } else { 0.0 }
+    let want_boost = inp.boost
+    if want_boost == 1 && g.en > 1.0 {
+        g.boost = 1.0
+        g.en = clampf(g.en - 34.0 * dt, 0.0, g.max_en)
+    } else {
+        g.boost = 0.0
+        g.en = clampf(g.en + 16.0 * dt, 0.0, g.max_en)
+    }
+    let spd = stat_speed(g) * (if g.boost == 1.0 { 2.1 } else { 1.0 })
+    let acc = 120.0
+    g.vx += nx * acc * dt
+    g.vy += ny * acc * dt
+    g.vz += nz * acc * dt
+    let vl = len3(g.vx, g.vy, g.vz)
+    if vl > spd {
+        let k = spd / vl
+        g.vx *= k
+        g.vy *= k
+        g.vz *= k
+    }
+    let damp = 0.90
+    g.vx *= damp
+    g.vy *= damp
+    g.vz *= damp
+    g.px += g.vx * dt
+    g.py += g.vy * dt
+    g.pz += g.vz * dt
+    let d = len3(g.px, g.py, g.pz)
+    if d > ARENA_R {
+        let k = ARENA_R / d
+        g.px *= k
+        g.py *= k
+        g.pz *= k
+        let dot = g.vx * g.px + g.vy * g.py + g.vz * g.pz
+        if dot > 0.0 {
+            g.vx -= g.px * dot / (ARENA_R * ARENA_R)
+            g.vy -= g.py * dot / (ARENA_R * ARENA_R)
+            g.vz -= g.pz * dot / (ARENA_R * ARENA_R)
+        }
+    }
+    if inp.weapon != 0 && inp.weapon <= 3 && inp.weapon - 1 != g.weapon {
+        g.weapon = inp.weapon - 1
+        g.cool = 0.15
+        say(mut g, "兵装変更：${wep_name(g.weapon)}", 1.6)
+    }
+    g.cool -= dt
+    if inp.fire == 1 && g.cool <= 0.0 {
+        fire_weapon(mut g, g.weapon)
+        g.cool = 1.0 / (wep_rate(g.weapon) * stat_rate(g))
+    }
+}
+
+pub fn hurt_player(mut g: Game, dmg: f64) {
+    if g.inv > 0.0 || g.alive == 0 { return }
+    let d = dmg * stat_armor(g)
+    g.hp -= d
+    g.inv = 0.35
+    g.calm = 0.0
+    g.nodmg = 0
+    g.shake = clampf(g.shake + 0.45, 0.0, 1.4)
+    g.combo = 0
+    g.evs.push(Ev.PlayerHit { dmg: d })
+    if g.hp <= 0.0 {
+        g.hp = 0.0
+        g.alive = 0
+        g.phase = 2
+        g.best = std.num.max(g.score, g.best)
+        g.evs.push(Ev.PlayerDead { score: g.score })
+        g.evs.push(Ev.GameOver { score: g.score, rank: rank_of(g) })
+        unlock_log(mut g, 16)
+        say(mut g, "撃墜", 6.0)
+    }
+}
+
+pub fn rank_of(g: Game) -> str {
+    let acc = if g.shots > 0 { (g.hits.to_f64()) / (g.shots.to_f64()) } else { 0.0 }
+    let v = (g.score.to_f64()) * (0.5 + acc) * (if g.alive == 0 { 0.7 } else { 1.0 })
+    if v > 260000.0 { "S" } else if v > 150000.0 { "A" } else if v > 70000.0 { "B" } else { "C" }
+}
+
+// ---------- drones ----------
+
+pub fn spawn_ent(mut g: Game, kind: u64) {
+    let d = draw_next(g.rs)
+    g.rs = d.s
+    let a = draw_unit(d) * TAU
+    let b = (draw_unit(d) - 0.5) * PI
+    let rad = 70.0 + draw_unit(d) * 90.0
+    let x = g.px + a.cos() * b.cos() * rad
+    let y = g.py + b.sin() * rad * 0.6
+    let z = g.pz + a.sin() * b.cos() * rad
+    let hp = ent_hp(kind) * diff_hp(g.diff) * (1.0 + 0.12 * (g.sector.to_f64()) + 0.05 * (g.wave.to_f64()))
+    g.ents.push(Ent {
+        p: V3 { x: x, y: y, z: z }
+        v: V3 { x: 0.0, y: 0.0, z: 0.0 }
+        q: V3 { x: x, y: y, z: z }
+        yaw: a
+        pitch: 0.0
+        hp: hp
+        max_hp: hp
+        kind: kind
+        t: 0.0
+        seed: d.v
+        r: ent_r(kind)
+        fire: 1.0 + draw_unit(d) * 1.5
+        state: 0
+        flash: 0.0
+        orb: draw_unit(d) * TAU
+    })
+    if kind >= 5 {
+        g.boss = kind
+        unlock_log(mut g, kind + 9)
+    }
+}
+
+pub fn step_ents(mut g: Game, dt: f64) {
+    let cur = g.ents.clone()
+    let out = Vec.new<Ent>()
+    for e in cur {
+        let ne = step_one(mut g, e, dt)
+        if ne.hp > 0.0 { out.push(ne) }
+    }
+    g.ents = move out
+}
+
+pub fn step_one(mut g: Game, move e: Ent, dt: f64) -> Ent {
+    e.t += dt
+    e.flash = clampf(e.flash - dt * 4.0, 0.0, 1.0)
+    let dx = g.px - e.p.x
+    let dy = g.py - e.p.y
+    let dz = g.pz - e.p.z
+    let dist = len3(dx, dy, dz)
+    let nx = if dist > 0.001 { dx / dist } else { 0.0 }
+    let ny = if dist > 0.001 { dy / dist } else { 0.0 }
+    let nz = if dist > 0.001 { dz / dist } else { 0.0 }
+    let want = ent_want(e.kind)
+    let acc = ent_acc(e.kind)
+    let spd = ent_spd(e.kind) * diff_aggro(g.diff) * relief(g)
+    // radial seek / hold
+    let radial = if dist > want { 1.0 } else { -1.0 }
+    e.v.x += nx * radial * acc * dt
+    e.v.y += ny * radial * acc * dt
+    e.v.z += nz * radial * acc * dt
+    // strafe: orbit the pilot
+    let orb = e.orb + dt * (if e.kind == 4 { 1.6 } else { 0.5 })
+    e.orb = orb
+    let tx = -nz * orb.cos() * 0.8 + nx * orb.sin() * 0.4
+    let ty = orb.sin() * 0.5
+    let tz = nx * orb.cos() * 0.8 + nz * orb.sin() * 0.4
+    e.v.x += tx * acc * 0.5 * dt
+    e.v.y += ty * acc * 0.5 * dt
+    e.v.z += tz * acc * 0.5 * dt
+    // separation from the rest of the flock
+    let others = g.ents.clone()
+    loop (i: u64 = 0) {
+        if i >= others.len() { break () }
+        let o = others.get_cloned(i) ?? e
+        if o.seed == e.seed { continue(i + 1) }
+        let sx = e.p.x - o.p.x
+        let sy = e.p.y - o.p.y
+        let sz = e.p.z - o.p.z
+        let sd = len3(sx, sy, sz)
+        if sd > 0.001 && sd < 6.0 {
+            let push = (6.0 - sd) * 8.0 * dt
+            e.v.x += (sx / sd) * push
+            e.v.y += (sy / sd) * push
+            e.v.z += (sz / sd) * push
+        }
+        continue(i + 1)
+    }
+    let vl = len3(e.v.x, e.v.y, e.v.z)
+    if vl > spd {
+        let k = spd / vl
+        e.v.x *= k
+        e.v.y *= k
+        e.v.z *= k
+    }
+    e.q = e.p
+    e.p.x += e.v.x * dt
+    e.p.y += e.v.y * dt
+    e.p.z += e.v.z * dt
+    let dc = len3(e.p.x, e.p.y, e.p.z)
+    if dc > ARENA_R + 40.0 {
+        let k = (ARENA_R + 40.0) / dc
+        e.p.x *= k
+        e.p.y *= k
+        e.p.z *= k
+    }
+    e.yaw = std.f64.atan2(nx, nz)
+    e.pitch = std.f64.atan2(ny, std.f64.sqrt(nx * nx + nz * nz))
+    // shooting
+    e.fire -= dt
+    if e.fire <= 0.0 && dist < 140.0 && ent_rof(e.kind) > 0.0 {
+        enemy_fire(mut g, e)
+        e.fire = ent_rof(e.kind) / (diff_aggro(g.diff) * relief(g))
+    }
+    // melee
+    if e.kind == 1 && dist < e.r + 1.8 {
+        hurt_player(mut g, 14.0)
+        e.v.x -= nx * 30.0
+        e.v.y -= ny * 30.0
+        e.v.z -= nz * 30.0
+    }
+    e
+}
+
+// ---------- bullets ----------
+
+pub fn step_bullets(mut g: Game, dt: f64) {
+    let cur = g.bulls.clone()
+    let out = Vec.new<Bullet>()
+    for b in cur {
+        let bb = b
+        if bb.homing > 0.0 && bb.from == 0 {
+            let t = nearest_ent(g, bb.p.x, bb.p.y, bb.p.z)
+            if t >= 0 {
+                let e = g.ents.get_cloned(t.to_u64()) ?? dummy_ent()
+                let dx = e.p.x - bb.p.x
+                let dy = e.p.y - bb.p.y
+                let dz = e.p.z - bb.p.z
+                let dl = len3(dx, dy, dz)
+                if dl > 0.001 {
+                    let turn = clampf(bb.homing * dt, 0.0, 1.0)
+                    let sp = len3(bb.v.x, bb.v.y, bb.v.z)
+                    bb.v.x = lerp(bb.v.x, dx / dl * sp, turn)
+                    bb.v.y = lerp(bb.v.y, dy / dl * sp, turn)
+                    bb.v.z = lerp(bb.v.z, dz / dl * sp, turn)
+                }
+            }
+        }
+        bb.q = bb.p
+        bb.p.x += bb.v.x * dt
+        bb.p.y += bb.v.y * dt
+        bb.p.z += bb.v.z * dt
+        bb.life -= dt
+        if bb.life > 0.0 { out.push(bb) }
+    }
+    g.bulls = move out
+}
+
+pub fn dummy_ent() -> Ent {
+    Ent { p: V3 { x: 0.0, y: 0.0, z: 0.0 }, v: V3 { x: 0.0, y: 0.0, z: 0.0 }, q: V3 { x: 0.0, y: 0.0, z: 0.0 }, yaw: 0.0, pitch: 0.0, hp: 0.0, max_hp: 0.0, kind: 0, t: 0.0, seed: 0, r: 1.0, fire: 0.0, state: 0, flash: 0.0, orb: 0.0 }
+}
+
+/// Index of the nearest drone to (x, y, z), or -1 when there is none.
+pub fn nearest_ent(g: Game, x: f64, y: f64, z: f64) -> i64 {
+    let best: i64 = -1
+    let bd: f64 = 1000000000.0
+    loop (i: u64 = 0, best: i64 = -1, bd: f64 = 1000000000.0) {
+        if i >= g.ents.len() { break best }
+        let e = g.ents.get_cloned(i) ?? dummy_ent()
+        let d = len3(e.p.x - x, e.p.y - y, e.p.z - z)
+        if d < bd { continue(i + 1, i.to_i64(), d) }
+        continue(i + 1, best, bd)
+    }
+}
+
+// ---------- hits ----------
+
+pub fn alive_count(g: Game) -> u64 {
+    loop (i: u64 = 0, n: u64 = 0) {
+        if i >= g.ents.len() { break n }
+        let e = g.ents[i]
+        if e.hp > 0.0 { continue(i + 1, n + 1) }
+        continue(i + 1, n)
+    }
+}
+
+pub fn kill_ent(mut g: Game, e: Ent) {
+    g.kills += 1
+    g.combo += 1
+    g.combo_t = stat_combo(g)
+    let mult = 1.0 + 0.1 * (clampu(g.combo, 0, 50).to_f64())
+    let pts = (ent_score(e.kind).to_f64() * mult * stat_score(g)).to_u64()
+    g.score += pts
+    let n = 2 + e.kind
+    g.picks.push(Pick { p: e.p, v: V3 { x: 0.0, y: 0.0, z: 0.0 }, n: n, t: 0.0 })
+    g.evs.push(Ev.Kill { kind: e.kind, x: e.p.x, y: e.p.y, z: e.p.z, score: pts, shards: n })
+    g.evs.push(Ev.Boom { size: e.r, x: e.p.x, y: e.p.y, z: e.p.z })
+    if e.kind >= 5 {
+        g.evs.push(Ev.BossDead { boss: e.kind, score: pts })
+        g.hitstop = 0.3
+    } else {
+        g.hitstop = 0.03
+    }
+}
+
+pub fn hit_ent(mut g: Game, ei: u64, dmg: f64) {
+    let e = g.ents[ei]
+    if e.hp <= 0.0 { return }
+    e.hp -= dmg
+    e.flash = 1.0
+    g.hits += 1
+    g.evs.push(Ev.Hit { kind: e.kind, x: e.p.x, y: e.p.y, z: e.p.z, dmg: dmg })
+    g.ents[ei] = e
+    if e.hp <= 0.0 { kill_ent(mut g, e) }
+}
+
+pub fn splash(mut g: Game, x: f64, y: f64, z: f64, r: f64, dmg: f64) {
+    let n = g.ents.len()
+    loop (j: u64 = 0) {
+        if j >= n { break () }
+        let e = g.ents[j]
+        if e.hp > 0.0 && len3(e.p.x - x, e.p.y - y, e.p.z - z) < r + e.r { hit_ent(mut g, j, dmg) }
+        continue(j + 1)
+    }
+}
+
+/// Player bullets against drones.
+pub fn collide(mut g: Game) {
+    let nb = g.bulls.len()
+    loop (bi: u64 = 0) {
+        if bi >= nb { break () }
+        let b = g.bulls[bi]
+        if b.from == 0 && b.life > 0.0 {
+            let ne = g.ents.len()
+            loop (ei: u64 = 0, found: u64 = 0) {
+                if ei >= ne { break () }
+                if found == 1 { break () }
+                let e = g.ents[ei]
+                let hit = e.hp > 0.0 && seg_hit(b.q.x, b.q.y, b.q.z, b.p.x, b.p.y, b.p.z, e.p.x, e.p.y, e.p.z, e.r)
+                if hit {
+                    hit_ent(mut g, ei, b.dmg)
+                    g.bulls[bi] = Bullet { life: 0.0, ..b }
+                    if b.aoe > 0.0 {
+                        g.evs.push(Ev.Boom { size: b.aoe, x: b.p.x, y: b.p.y, z: b.p.z })
+                        splash(mut g, b.p.x, b.p.y, b.p.z, b.aoe, b.dmg * 0.5)
+                    }
+                }
+                continue(ei + 1, if hit { 1 } else { 0 })
+            }
+        }
+        continue(bi + 1)
+    }
+}
+
+/// Enemy bullets against the pilot.
+pub fn collide_player(mut g: Game) {
+    let nb = g.bulls.len()
+    loop (bi: u64 = 0) {
+        if bi >= nb { break () }
+        let b = g.bulls[bi]
+        if b.from != 0 && b.life > 0.0 && seg_hit(b.q.x, b.q.y, b.q.z, b.p.x, b.p.y, b.p.z, g.px, g.py, g.pz, 1.2) {
+            hurt_player(mut g, b.dmg)
+            g.bulls[bi] = Bullet { life: 0.0, ..b }
+        }
+        continue(bi + 1)
+    }
+}
+
+pub fn pickups(mut g: Game, dt: f64) {
+    let cur = g.picks.clone()
+    let out = Vec.new<Pick>()
+    let mag = stat_magnet(g)
+    for p in cur {
+        let pk = p
+        let dx = g.px - pk.p.x
+        let dy = g.py - pk.p.y
+        let dz = g.pz - pk.p.z
+        let dist = len3(dx, dy, dz)
+        if dist < 3.0 {
+            let got = (pk.n.to_f64() * stat_shard(g)).to_u64()
+            g.shards += got
+            g.evs.push(Ev.Shard { n: got })
+        } else {
+            if dist < mag && dist > 0.001 {
+                let pull = 60.0 * dt
+                pk.p.x += dx / dist * pull
+                pk.p.y += dy / dist * pull
+                pk.p.z += dz / dist * pull
+            }
+            pk.t += dt
+            if pk.t < 30.0 { out.push(pk) }
+        }
+    }
+    g.picks = move out
+}
+
+// ---------- waves and sectors ----------
+
+pub fn spawn_tick(mut g: Game, dt: f64) {
+    if g.phase != 0 { return }
+    if g.qi < g.queue.len() {
+        g.spawn_t -= dt
+        if g.spawn_t <= 0.0 {
+            let k = g.queue[g.qi]
+            g.qi += 1
+            spawn_ent(mut g, k)
+            g.spawn_t = 0.9 / diff_aggro(g.diff)
+        }
+    }
+}
+
+pub fn wave_tick(mut g: Game) {
+    if g.phase != 0 { return }
+    if g.qi < g.queue.len() { return }
+    if alive_count(g) > 0 { return }
+    let mult: u64 = if g.nodmg == 1 { 2 } else { 1 }
+    let bonus = (500 + 150 * g.wave) * mult
+    let pts = (bonus.to_f64() * stat_score(g)).to_u64()
+    g.score += pts
+    g.shards += 10 + 3 * g.wave
+    g.hp = clampf(g.hp + g.max_hp * stat_repair(g), 0.0, g.max_hp)
+    g.evs.push(Ev.WaveClear { sector: g.sector, wave: g.wave, bonus: pts, nodmg: g.nodmg })
+    g.wave += 1
+    if g.wave < 8 {
+        start_wave(mut g)
+        return
+    }
+    let sb = (2000 + 1000 * g.sector) * mult
+    let spts = (sb.to_f64() * stat_score(g)).to_u64()
+    g.score += spts
+    g.shards += 30
+    g.evs.push(Ev.SectorClear { sector: g.sector, bonus: spts })
+    unlock_log(mut g, 7 + g.sector)
+    if g.sector == 2 {
+        g.phase = 3
+        g.alive = 0
+        g.best = std.num.max(g.score, g.best)
+        g.evs.push(Ev.Victory { score: g.score, rank: rank_of(g) })
+        unlock_log(mut g, 19)
+    } else {
+        g.phase = 1
+        g.evs.push(Ev.Dock {})
+    }
+}
+
+/// Leaves the hangar and starts the next sector.
+pub fn next_sector(mut g: Game) {
+    g.sector += 1
+    g.wave = 0
+    g.phase = 0
+    g.nodmg = 1
+    g.inv = 1.5
+    start_wave(mut g)
+}
+
+/// Buys one level of an upgrade in the hangar.
+pub fn buy(mut g: Game, id: u64) {
+    if g.phase != 1 {
+        g.evs.push(Ev.Deny { why: "格納庫でのみ購入できます" })
+        return
+    }
+    if id >= 10 { return }
+    let lv = g.ups[id]
+    if lv >= up_max() {
+        g.evs.push(Ev.Deny { why: "最大レベルです" })
+        return
+    }
+    let cost = up_cost(id, lv)
+    if g.shards < cost {
+        g.evs.push(Ev.Deny { why: "破片が足りません" })
+        return
+    }
+    g.shards -= cost
+    g.ups[id] = lv + 1
+    g.max_hp = stat_max_hp(g)
+    g.hp = clampf(g.hp + 30.0, 0.0, g.max_hp)
+    g.max_en = stat_energy(g)
+    g.evs.push(Ev.Upgrade { id: id, level: lv + 1, cost: cost })
+}
+
+// ---------- the frame ----------
+
+/// Advances the game by `dt` seconds. The only entry point a host needs.
+pub fn step(mut g: Game, inp: Input, dt: f64) {
+    g.evs = Vec.new<Ev>()
+    if g.alive == 0 { return }
+    if g.phase == 1 {
+        if inp.dock == 1 { next_sector(mut g) }
+        return
+    }
+    if g.hitstop > 0.0 {
+        g.hitstop -= dt
+        return
+    }
+    g.time += dt
+    g.inv = clampf(g.inv - dt, 0.0, 10.0)
+    g.msg_t -= dt
+    g.shake = clampf(g.shake - dt * 1.5, 0.0, 1.4)
+    g.calm += dt
+    g.combo_t -= dt
+    if g.combo_t <= 0.0 { g.combo = 0 }
+    step_player(mut g, inp, dt)
+    spawn_tick(mut g, dt)
+    step_ents(mut g, dt)
+    step_bullets(mut g, dt)
+    collide(mut g)
+    collide_player(mut g)
+    pickups(mut g, dt)
+    wave_tick(mut g)
+}
+
+pub fn view(g: Game) -> View {
+    View {
+        px: g.px, py: g.py, pz: g.pz
+        vx: g.vx, vy: g.vy, vz: g.vz
+        yaw: g.yaw, pitch: g.pitch, roll: g.roll
+        hp: g.hp, max_hp: g.max_hp
+        en: g.en, max_en: g.max_en
+        weapon: g.weapon, cool: clampf(g.cool, 0.0, 10.0), alive: g.alive, inv: g.inv
+        ents: g.ents.clone(), bulls: g.bulls.clone(), picks: g.picks.clone()
+        sector: g.sector, wave: g.wave, phase: g.phase
+        left: alive_count(g), boss: g.boss, shards: g.shards
+        score: g.score, combo: g.combo
+        combo01: clampf(g.combo_t / stat_combo(g), 0.0, 1.0)
+        ups: g.ups.clone(), logs: g.logs.clone(), diff: g.diff
+        msg: g.msg.clone(), msg_t: g.msg_t
+        shake: g.shake, hitstop: g.hitstop, time: g.time
+        evs: g.evs.clone()
+    }
+}
