@@ -9,7 +9,11 @@
 
 export const PI = Math.PI;
 export const TAU = Math.PI * 2;
-export const ARENA_R = 260;
+/** Radius of the combat area in each sector (宙域). The outer rings are wider. */
+export const SECTOR_RADIUS = [200, 260, 330];
+export const arenaR = (g) => SECTOR_RADIUS[g.sector];
+/** Distance of the drift cloud outside the arena: drones may drift this far past the edge. */
+const DRIFT = 40;
 export const SIM_DT = 1 / 60;
 
 const M64 = (1n << 64n) - 1n;
@@ -257,6 +261,7 @@ function pushBullet(g, x, y, z, dx, dy, dz, spd, dmg, from, kind, homing, aoe) {
   g.bulls.push({
     px: x, py: y, pz: z, qx: x, qy: y, qz: z,
     vx: dx * s, vy: dy * s, vz: dz * s,
+    ox: x, oy: y, oz: z,
     life: 3, dmg, from, kind, homing, aoe,
   });
 }
@@ -383,14 +388,15 @@ function stepPlayer(g, inp, dt) {
   g.pz += g.vz * dt;
 
   const d = len3(g.px, g.py, g.pz);
-  if (d > ARENA_R) {
-    const k = ARENA_R / d;
+  const R = arenaR(g);
+  if (d > R) {
+    const k = R / d;
     g.px *= k; g.py *= k; g.pz *= k;
     const dot = g.vx * g.px + g.vy * g.py + g.vz * g.pz;
     if (dot > 0) {
-      g.vx -= (g.px * dot) / (ARENA_R * ARENA_R);
-      g.vy -= (g.py * dot) / (ARENA_R * ARENA_R);
-      g.vz -= (g.pz * dot) / (ARENA_R * ARENA_R);
+      g.vx -= (g.px * dot) / (R * R);
+      g.vy -= (g.py * dot) / (R * R);
+      g.vz -= (g.pz * dot) / (R * R);
     }
   }
 
@@ -406,7 +412,16 @@ function stepPlayer(g, inp, dt) {
   }
 }
 
-export function hurtPlayer(g, dmg) {
+/** Bearing (radians) of a world point from the pilot: 0 = dead ahead, +π/2 = right. */
+export function bearingOf(g, x, y, z) {
+  const dx = x - g.px;
+  const dz = z - g.pz;
+  const fwd = dx * Math.sin(g.yaw) + dz * Math.cos(g.yaw);
+  const right = dx * Math.cos(g.yaw) - dz * Math.sin(g.yaw);
+  return Math.atan2(right, fwd);
+}
+
+export function hurtPlayer(g, dmg, ox = g.px, oy = g.py, oz = g.pz) {
   if (g.inv > 0 || !g.alive) return;
   const d = dmg * statArmor(g);
   g.hp -= d;
@@ -415,7 +430,7 @@ export function hurtPlayer(g, dmg) {
   g.nodmg = false;
   g.shake = clampf(g.shake + 0.45, 0, 1.4);
   g.combo = 0;
-  g.evs.push({ t: "playerHit", dmg: d });
+  g.evs.push({ t: "playerHit", dmg: d, bearing: bearingOf(g, ox, oy, oz) });
   if (g.hp <= 0) {
     g.hp = 0;
     g.alive = false;
@@ -448,10 +463,14 @@ function spawnEnt(g, kind) {
   const x = g.px + Math.cos(a) * Math.cos(b) * rad;
   const y = g.py + Math.sin(b) * rad * 0.6;
   const z = g.pz + Math.sin(a) * Math.cos(b) * rad;
+  // keep newcomers inside the combat area, whatever the pilot's position
+  const R = arenaR(g) - 8;
+  const dc = len3(x, y, z);
+  const k = dc > R ? R / dc : 1;
   const hp = E.hp * diff(g).hp * (1 + 0.12 * g.sector + 0.05 * g.wave);
   g.ents.push({
     id: g.nextId++,
-    px: x, py: y, pz: z, qx: x, qy: y, qz: z,
+    px: x * k, py: y * k, pz: z * k, qx: x * k, qy: y * k, qz: z * k,
     vx: 0, vy: 0, vz: 0,
     yaw: a, pitch: 0,
     hp, maxHp: hp, kind,
@@ -518,8 +537,8 @@ function stepEnt(g, e, dt, snapshot) {
   e.py += e.vy * dt;
   e.pz += e.vz * dt;
   const dc = len3(e.px, e.py, e.pz);
-  if (dc > ARENA_R + 40) {
-    const k = (ARENA_R + 40) / dc;
+  if (dc > arenaR(g) + DRIFT) {
+    const k = (arenaR(g) + DRIFT) / dc;
     e.px *= k; e.py *= k; e.pz *= k;
   }
   e.yaw = Math.atan2(nx, nz);
@@ -533,7 +552,7 @@ function stepEnt(g, e, dt, snapshot) {
 
   // the crawler hits on contact
   if (e.kind === 1 && dist < E.r + 1.8) {
-    hurtPlayer(g, 14);
+    hurtPlayer(g, 14, e.px, e.py, e.pz);
     e.vx -= nx * 30;
     e.vy -= ny * 30;
     e.vz -= nz * 30;
@@ -675,7 +694,7 @@ function collide(g) {
 function collidePlayer(g) {
   for (const b of g.bulls) {
     if (b.from !== 0 && b.life > 0 && segHit(b.qx, b.qy, b.qz, b.px, b.py, b.pz, g.px, g.py, g.pz, 1.2)) {
-      hurtPlayer(g, b.dmg);
+      hurtPlayer(g, b.dmg, b.ox, b.oy, b.oz);
       b.life = 0;
     }
   }

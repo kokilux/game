@@ -93,7 +93,7 @@ test("a full idle run keeps the pilot state valid", () => {
   const g = L.newGame(99, 1);
   for (let i = 0; i < 600; i++) L.step(g, idle(), L.SIM_DT);
   assert.ok(g.hp <= g.maxHp && g.hp >= 0);
-  assert.ok(Math.hypot(g.px, g.py, g.pz) <= L.ARENA_R + 1);
+  assert.ok(Math.hypot(g.px, g.py, g.pz) <= L.arenaR(g) + 1);
 });
 
 test("firing spends the cooldown and spawns bullets", () => {
@@ -188,4 +188,62 @@ test("aim assist bends a plain shot toward a nearby drone", () => {
   L.step(g, L.noInput(), L.SIM_DT);
   const b = g.bulls[0];
   assert.ok(b.vx < 0, "drifted toward the drone on the x axis");
+});
+
+// ---------- sectors and direction ----------
+
+test("each sector has a wider combat area", () => {
+  assert.ok(L.SECTOR_RADIUS[0] < L.SECTOR_RADIUS[1]);
+  assert.ok(L.SECTOR_RADIUS[1] < L.SECTOR_RADIUS[2]);
+  const g = L.newGame(4, 1);
+  assert.equal(L.arenaR(g), L.SECTOR_RADIUS[0]);
+});
+
+test("the pilot cannot leave the first sector's area", () => {
+  const g = L.newGame(4, 1);
+  g.ents = [];
+  for (let i = 0; i < 60 * 30; i++) L.step(g, { ...idle(), az: 1 }, L.SIM_DT);
+  assert.ok(Math.hypot(g.px, g.py, g.pz) <= L.SECTOR_RADIUS[0] + 1e-6, `r=${Math.hypot(g.px, g.py, g.pz)}`);
+});
+
+test("drones spawn inside the area of their sector", () => {
+  for (let sector = 0; sector < 3; sector++) {
+    const g = L.newGame(11, 1);
+    g.sector = sector;
+    g.ents = [];
+    g.px = L.SECTOR_RADIUS[sector] * 0.9; // pilot near the edge
+    g.queue = new Array(30).fill(0);
+    g.qi = 0;
+    g.spawnT = 0;
+    let checked = 0;
+    for (let k = 0; k < 30; k++) {
+      L.step(g, L.noInput(), L.SIM_DT);
+      for (const e of g.ents) {
+        // a fresh drone is placed inside the area; drift may add up to 40 more
+        assert.ok(Math.hypot(e.px, e.py, e.pz) <= L.SECTOR_RADIUS[sector] + 40 + 1e-6);
+        checked++;
+      }
+    }
+    assert.ok(checked > 0);
+  }
+});
+
+test("bearing: ahead is 0, right is +pi/2, behind is pi", () => {
+  const g = L.newGame(4, 1);
+  g.yaw = 0;
+  assert.ok(Math.abs(L.bearingOf(g, 0, 0, 30)) < 1e-9, "ahead");
+  assert.ok(Math.abs(L.bearingOf(g, 30, 0, 0) - Math.PI / 2) < 1e-9, "right");
+  assert.ok(Math.abs(Math.abs(L.bearingOf(g, 0, 0, -30)) - Math.PI) < 1e-9, "behind");
+  g.yaw = Math.PI / 2;
+  assert.ok(Math.abs(L.bearingOf(g, 30, 0, 0)) < 1e-9, "turned: x is now ahead");
+});
+
+test("a hit reports the direction it came from", () => {
+  const g = L.newGame(4, 1);
+  g.ents = [];
+  g.bulls = [{ px: 0, py: 0, pz: 1, qx: 0, qy: 0, qz: 2, vx: 0, vy: 0, vz: -1, life: 3, dmg: 9, from: 1, kind: 0, homing: 0, aoe: 0, ox: -40, oy: 0, oz: 0 }];
+  L.step(g, L.noInput(), L.SIM_DT);
+  const hit = g.evs.find((e) => e.t === "playerHit");
+  assert.ok(hit, "was hit");
+  assert.ok(Math.abs(hit.bearing + Math.PI / 2) < 1e-9, "from the left");
 });

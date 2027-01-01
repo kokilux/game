@@ -4,6 +4,7 @@
 import * as L from "./logic.js";
 import { Scene3D } from "./render.js";
 import { sfx, unlockAudio } from "./audio.js";
+import { Nav } from "./nav.js";
 
 const $ = (id) => document.getElementById(id);
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -17,6 +18,7 @@ window.addEventListener("error", (e) => {
 
 const canvas = $("view");
 const view = new Scene3D(canvas);
+const nav = new Nav(document, view);
 const backdrop = L.newGame(1, 1); // the title screen draws an empty arena
 
 // ---------- settings (kept between visits) ----------
@@ -352,6 +354,7 @@ function handleEvents(evs) {
       case "playerHit":
         sfx.hurt();
         S.dmgFlash = 1;
+        nav.damageFrom(e.bearing);
         break;
       case "gameOver":
       case "victory":
@@ -610,7 +613,11 @@ function frame(now) {
   const boosting = S.screen === "play" && S.held.has("ShiftLeft") && g.en > 1 && g.phase === 0;
   view.sync(g, dt, boosting);
   view.render();
-  if (S.screen === "play" && S.g) updateHud(dt, S.g);
+  if (S.screen === "play" && S.g) {
+    updateHud(dt, S.g);
+    nav.update(S.g, dt);
+  }
+  $("radar").style.display = S.screen === "play" && S.g ? "block" : "none";
   $("lockHint").style.display = S.screen === "play" && S.g && S.g.phase === 0 && !S.locked ? "block" : "none";
 }
 

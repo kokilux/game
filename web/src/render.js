@@ -5,7 +5,9 @@
 // the centre, glowing drones, streaked bullets and sparks.
 
 import * as THREE from "three";
-import { ARENA_R, ENEMIES, WEAPONS, aimOf, upOf } from "./logic.js";
+import { ENEMIES, SECTOR_RADIUS, WEAPONS, aimOf, upOf } from "./logic.js";
+
+const RING_BASE = 260; // the ring geometry is built at this radius and scaled per sector
 
 const WEAPON_COLOR = [0x66f0ff, 0xffd166, 0x7dff9a];
 const TAU = Math.PI * 2;
@@ -110,13 +112,17 @@ export class Scene3D {
   }
 
   buildRing() {
+    // the ring (and its wreckage) is scaled to the sector's combat area
+    this.ringGroup = new THREE.Group();
+    this.scene.add(this.ringGroup);
+    this.ringScale = -1;
     // the ring itself: a dim red warning loop
     const torus = new THREE.Mesh(
-      new THREE.TorusGeometry(ARENA_R, 0.9, 8, 240),
+      new THREE.TorusGeometry(RING_BASE, 0.9, 8, 240),
       new THREE.MeshBasicMaterial({ color: 0xff3344, transparent: true, opacity: 0.35 })
     );
     torus.rotation.x = Math.PI / 2;
-    this.scene.add(torus);
+    this.ringGroup.add(torus);
 
     // wreckage along the ring (decoration; not solid)
     const n = 760;
@@ -127,7 +133,7 @@ export class Scene3D {
     const c = new THREE.Color();
     for (let i = 0; i < n; i++) {
       const a = this.rng() * TAU;
-      const r = ARENA_R + (this.rng() - 0.5) * 110;
+      const r = RING_BASE + (this.rng() - 0.5) * 110;
       d.position.set(Math.cos(a) * r, (this.rng() - 0.5) * 70, Math.sin(a) * r);
       d.rotation.set(this.rng() * 6, this.rng() * 6, this.rng() * 6);
       const s = 0.6 + Math.pow(this.rng(), 3) * 7;
@@ -139,7 +145,7 @@ export class Scene3D {
       mesh.setColorAt(i, c);
     }
     mesh.instanceMatrix.needsUpdate = true;
-    this.scene.add(mesh);
+    this.ringGroup.add(mesh);
   }
 
   buildCore() {
@@ -286,6 +292,12 @@ export class Scene3D {
 
   sync(g, dt, boostOn) {
     this.t += dt;
+    const scale = SECTOR_RADIUS[g.sector] / RING_BASE;
+    if (scale !== this.ringScale) {
+      this.ringScale = scale;
+      this.ringGroup.scale.setScalar(scale);
+      this.scene.fog.density = 0.0028 * (RING_BASE / SECTOR_RADIUS[g.sector]) ** 0.5;
+    }
     this.shake = Math.max(0, this.shake - dt * 2);
     this.shake = Math.max(this.shake, g.shake);
 

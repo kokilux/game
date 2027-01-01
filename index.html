@@ -111,6 +111,21 @@
   .set small { display:block; color:#7f8bab; font-size:12px; }
   input[type=range] { width:220px; accent-color:#66f0ff; }
   input[type=checkbox] { width:20px; height:20px; accent-color:#66f0ff; }
+  /* direction cues */
+  #radar { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); width:190px; height:190px;
+    display:none; pointer-events:none; }
+  #arrows { position:fixed; inset:0; pointer-events:none; }
+  .arrow { position:absolute; transform:translate(-50%,-50%); text-align:center; font-size:12px;
+    font-weight:700; text-shadow:0 0 6px #000; }
+  .arrow i { display:block; width:0; height:0; margin:0 auto 2px; border-left:9px solid transparent;
+    border-right:9px solid transparent; border-bottom:16px solid currentColor; transform-origin:50% 60%; }
+  .arrow span { display:block; white-space:nowrap; }
+  #dirHit { position:fixed; inset:0; pointer-events:none; opacity:0; }
+  #dirHit i { position:absolute; left:50%; top:50%; width:26vmin; height:50vmin; margin-left:-13vmin; margin-top:-50vmin;
+    transform-origin:50% 100%; background:linear-gradient(to top, rgba(255,40,60,0), rgba(255,40,60,0.85)); }
+  #edgeWarn { position:fixed; left:50%; top:calc(50% + 120px); transform:translateX(-50%); display:none;
+    color:#ff8a8a; font-weight:700; letter-spacing:.08em; text-shadow:0 0 8px #000; pointer-events:none; white-space:nowrap; text-align:center; }
+  #edgeArrow { display:block; font-size:30px; line-height:1; }
   #err { position:fixed; left:0; right:0; bottom:0; background:#5a0010; color:#fff; padding:8px; font-size:12px; display:none; white-space:pre-wrap; z-index:99; }
 </style>
 </head>
@@ -209,6 +224,11 @@
     <div class="row"><button id="settingsBack">戻る（Esc）</button></div>
   </div>
 </div>
+
+<canvas id="radar" width="380" height="380"></canvas>
+<div id="arrows"></div>
+<div id="dirHit"><i></i></div>
+<div id="edgeWarn"><span id="edgeArrow">▲</span><br>宙域の境界：中心へ戻れ</div>
 
 <div id="lockHint">画面をクリックして照準を有効にする（Esc で一時停止）</div>
 <div id="err"></div>
