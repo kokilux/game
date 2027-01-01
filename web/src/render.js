@@ -45,35 +45,53 @@ export function design(kind, G, acc, wire) {
   const root = new THREE.Group();
   switch (kind) {
     case 0: {
-      // 哭声 (keener): a cracked sensor sphere with a flared bell mouth and trailing cables
-      M(root, G("ke-body", () => new THREE.IcosahedronGeometry(1.35, 1)), HULL, 0, 0, 0, 0, 0, 0, 1, 0.85, 1.1);
-      const bell = M(root, G("ke-bell", () => new THREE.TorusGeometry(1.75, 0.16, 8, 28)), acc(col, 1.2), 0, 0, 0.9);
-      M(root, G("ke-bell2", () => new THREE.TorusGeometry(1.3, 0.1, 6, 20)), BONE, 0, 0, 1.25);
-      const eye = M(root, G("ke-eye", () => new THREE.SphereGeometry(0.5, 12, 10)), acc(col, 2.2), 0, 0, 1.0);
-      const tendrils = [];
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * TAU;
-        const pivot = new THREE.Group();
-        pivot.position.set(Math.cos(a) * 0.9, -1.1, Math.sin(a) * 0.9);
-        root.add(pivot);
-        M(pivot, G("ke-cable", () => new THREE.CylinderGeometry(0.045, 0.02, 2.6, 5)), HULL, 0, -1.3, 0);
-        tendrils.push(pivot);
+      // 哭声 (keener): a sensor bulb with a flared, glowing mouth that sings; cables trail behind
+      const body = M(root, G("ke-body", () => {
+        const pts = [
+          new THREE.Vector2(0.35, -1.5), new THREE.Vector2(0.8, -0.9), new THREE.Vector2(1.0, 0.0),
+          new THREE.Vector2(1.05, 0.8), new THREE.Vector2(1.6, 1.4),
+        ];
+        const g = new THREE.LatheGeometry(pts, 22);
+        g.rotateX(PI / 2);
+        return g;
+      }), HULL, 0, 0, 0);
+      M(root, G("ke-mouth-ring", () => new THREE.TorusGeometry(1.62, 0.13, 8, 28)), BONE, 0, 0, 1.4);
+      const throat = M(root, G("ke-throat", () => new THREE.CircleGeometry(1.2, 24)), acc(col, 2.4), 0, 0, 1.42);
+      // a broken plate on the flank and a crack across the bulb
+      M(root, G("ke-plate", () => new THREE.BoxGeometry(0.1, 0.9, 0.8)), RUST, 1.02, 0.3, 0.1, 0, 0, 0.35);
+      M(root, G("ke-crack", () => new THREE.BoxGeometry(0.06, 1.1, 0.06)), acc(col, 1.2), -0.7, 0.2, 0.9, 0.2, 0, 0.6);
+      // two weighted cables hang from the back
+      const cables = [];
+      for (const x of [-0.45, 0.45]) {
+        const c = new THREE.Group();
+        c.position.set(x, -0.6, -1.3);
+        root.add(c);
+        M(c, G("ke-cable", () => new THREE.CylinderGeometry(0.035, 0.03, 2.4, 5)), HULL, 0, -1.2, 0);
+        M(c, G("ke-weight", () => new THREE.SphereGeometry(0.16, 8, 6)), BONE, 0, -2.45, 0);
+        cables.push(c);
       }
       anims.push((t, ph) => {
-        const s = 1 + 0.08 * Math.sin(t * 3 + ph);
-        bell.scale.setScalar(s);
-        eye.scale.setScalar(0.9 + 0.2 * Math.sin(t * 5 + ph));
-        tendrils.forEach((p, i) => (p.rotation.x = Math.sin(t * 2 + ph + i) * 0.25));
+        const breath = 1 + 0.12 * Math.sin(t * 3.2 + ph);
+        throat.scale.setScalar(breath);
+        body.scale.set(1, 1, 1 + 0.02 * Math.sin(t * 3.2 + ph));
+        cables.forEach((c, i) => (c.rotation.x = Math.sin(t * 2.4 + ph + i * 1.3) * 0.18));
       });
       break;
     }
     case 1: {
-      // 這い手 (crawler): a low armoured body on jointed legs, with bone claws
-      M(root, G("cr-body", () => new THREE.BoxGeometry(2.0, 0.62, 2.7)), HULL, 0, 0, 0);
-      M(root, G("cr-plate", () => new THREE.BoxGeometry(1.6, 0.18, 2.2)), BONE, 0, 0.4, 0);
-      M(root, G("cr-head", () => new THREE.BoxGeometry(1.0, 0.5, 0.8)), HULL, 0, 0.1, 1.55);
-      for (const x of [-0.25, 0.25]) M(root, G("cr-eye", () => new THREE.SphereGeometry(0.14, 8, 6)), acc(col, 2.4), x, 0.15, 1.97);
-      for (const x of [-0.45, 0.45]) M(root, G("cr-claw", () => new THREE.ConeGeometry(0.2, 0.75, 5)), BONE, x, -0.1, 2.05, PI / 2, 0, 0);
+      // 這い手 (crawler): a hunched armoured body on six jointed legs, spines along the back, mandibles
+      M(root, G("cr-body", () => new THREE.BoxGeometry(1.9, 0.6, 2.6)), HULL, 0, 0, 0);
+      M(root, G("cr-hump", () => new THREE.SphereGeometry(1, 12, 8)), BONE, 0, 0.55, -0.2, 0, 0, 0, 0.9, 0.5, 1.3);
+      for (let i = 0; i < 4; i++) {
+        M(root, G("cr-spine", () => new THREE.ConeGeometry(0.14, 0.7, 5)), RUST, 0, 1.1, -0.9 + i * 0.6, 0, 0, 0);
+      }
+      M(root, G("cr-head", () => new THREE.BoxGeometry(1.0, 0.5, 0.8)), HULL, 0, 0.05, 1.6);
+      for (const x of [-0.3, -0.1, 0.1, 0.3]) {
+        M(root, G("cr-eye", () => new THREE.SphereGeometry(0.1, 8, 6)), acc(col, 2.4), x, 0.18, 2.0);
+      }
+      for (const x of [-0.42, 0.42]) {
+        M(root, G("cr-mandible", () => new THREE.ConeGeometry(0.16, 0.9, 5)), BONE, x, -0.15, 2.05, PI / 2, 0, x > 0 ? -0.35 : 0.35);
+      }
       const legs = [];
       for (let i = 0; i < 6; i++) {
         const side = i < 3 ? 1 : -1;
@@ -82,6 +100,7 @@ export function design(kind, G, acc, wire) {
         root.add(pivot);
         M(pivot, G("cr-leg", () => new THREE.CylinderGeometry(0.09, 0.06, 1.6, 5)), RUST, side * 0.55, -0.4, 0, 0, 0, -side * 0.8);
         M(pivot, G("cr-shin", () => new THREE.CylinderGeometry(0.06, 0.04, 1.4, 5)), HULL, side * 1.2, -1.2, 0, 0, 0, side * 0.5);
+        M(pivot, G("cr-foot", () => new THREE.SphereGeometry(0.1, 6, 5)), BONE, side * 1.6, -1.9, 0);
         legs.push({ pivot, side, i });
       }
       anims.push((t, ph) => {
@@ -90,13 +109,17 @@ export function design(kind, G, acc, wire) {
       break;
     }
     case 2: {
-      // 狙撃手 (sniper): a slim body with a long barrel and a single lens
-      M(root, G("sn-body", () => new THREE.CylinderGeometry(0.55, 0.75, 3.4, 8)), HULL, 0, 0, 0, PI / 2, 0, 0);
-      for (const z of [-1, 0, 1]) M(root, G("sn-ring", () => new THREE.TorusGeometry(0.62, 0.08, 6, 16)), BONE, 0, 0, z);
-      M(root, G("sn-barrel", () => new THREE.CylinderGeometry(0.08, 0.11, 4.6, 8)), RUST, 0, 0, 2.8, PI / 2, 0, 0);
-      const tip = M(root, G("sn-tip", () => new THREE.SphereGeometry(0.2, 10, 8)), acc(col, 2.6), 0, 0, 5.1);
-      const lens = M(root, G("sn-lens", () => new THREE.SphereGeometry(0.32, 12, 10)), acc(col, 2.0), 0, 0.5, 1.3);
-      for (const x of [-0.9, 0.9]) M(root, G("sn-arm", () => new THREE.BoxGeometry(0.12, 0.12, 1.9)), HULL, x, -0.3, -0.3, 0, 0, x > 0 ? 0.5 : -0.5);
+      // 狙撃手 (sniper): a slim capsule body with a hood, a scope, a long barrel and stabiliser fins
+      M(root, G("sn-body", () => new THREE.CapsuleGeometry(0.5, 2.0, 6, 10)), HULL, 0, 0, 0.2, PI / 2, 0, 0);
+      M(root, G("sn-hood", () => new THREE.BoxGeometry(0.9, 0.5, 1.2)), BONE, 0, 0.5, -0.6);
+      M(root, G("sn-scope", () => new THREE.CylinderGeometry(0.26, 0.26, 1.3, 10)), RUST, 0, 0.7, 0.5, PI / 2, 0, 0);
+      const lens = M(root, G("sn-lens", () => new THREE.CircleGeometry(0.24, 12)), acc(col, 2.2), 0, 0.7, 1.16);
+      M(root, G("sn-barrel", () => new THREE.CylinderGeometry(0.08, 0.11, 4.4, 8)), RUST, 0, 0.1, 3.6, PI / 2, 0, 0);
+      const tip = M(root, G("sn-tip", () => new THREE.SphereGeometry(0.2, 10, 8)), acc(col, 2.6), 0, 0.1, 5.85);
+      M(root, G("sn-fin", () => new THREE.BoxGeometry(0.08, 0.9, 1.0)), BONE, 0, 1.0, -1.0);
+      for (const x of [-0.95, 0.95]) {
+        M(root, G("sn-arm", () => new THREE.BoxGeometry(0.12, 0.12, 1.9)), HULL, x, -0.35, -0.2, 0, 0, x > 0 ? 0.5 : -0.5);
+      }
       anims.push((t, ph) => {
         tip.scale.setScalar(0.8 + 0.4 * Math.max(0, Math.sin(t * 2.5 + ph)));
         lens.scale.setScalar(0.9 + 0.15 * Math.sin(t * 4 + ph));
@@ -104,14 +127,20 @@ export function design(kind, G, acc, wire) {
       break;
     }
     case 3: {
-      // 重衝 (heavy): an armoured slab on treads with two shoulder cannons
+      // 重衝 (heavy): an armoured slab on treads, bolted shield, a visor slit and two shoulder cannons
       M(root, G("hv-body", () => new THREE.BoxGeometry(3.0, 2.2, 2.8)), HULL, 0, 0, 0);
       M(root, G("hv-top", () => new THREE.BoxGeometry(3.3, 0.6, 3.1)), BONE, 0, 1.3, 0);
-      M(root, G("hv-shield", () => new THREE.BoxGeometry(2.4, 1.2, 0.35)), BONE, 0, 0.2, 1.55);
+      M(root, G("hv-shield", () => new THREE.BoxGeometry(2.6, 1.3, 0.35)), BONE, 0, 0.15, 1.55);
+      M(root, G("hv-rust", () => new THREE.BoxGeometry(1.0, 0.8, 0.05)), RUST, 0.9, -0.3, 1.75);
+      M(root, G("hv-visor", () => new THREE.BoxGeometry(2.0, 0.2, 0.08)), acc(col, 2.2), 0, 0.55, 1.75);
+      for (const [x, y] of [[-1.1, 0.6], [1.1, 0.6], [-1.1, -0.4], [1.1, -0.4]]) {
+        M(root, G("hv-bolt", () => new THREE.SphereGeometry(0.1, 6, 5)), RUST, x, y, 1.78);
+      }
       for (const x of [-1.6, 1.6]) M(root, G("hv-cannon", () => new THREE.CylinderGeometry(0.42, 0.5, 2.6, 8)), RUST, x, 0.3, 1.7, PI / 2, 0, 0);
       const vents = [];
       for (const x of [-1.52, 1.52]) vents.push(M(root, G("hv-vent", () => new THREE.BoxGeometry(0.12, 1.2, 1.2)), acc(col, 1.6), x, 0, 0));
       M(root, G("hv-tread", () => new THREE.BoxGeometry(3.4, 0.5, 3.4)), RUST, 0, -1.2, 0);
+      for (const z of [-1.2, 0, 1.2]) M(root, G("hv-roller", () => new THREE.CylinderGeometry(0.3, 0.3, 3.5, 8)), HULL, 0, -1.2, z, 0, 0, PI / 2);
       anims.push((t, ph) => {
         vents.forEach((v, i) => (v.scale.y = 0.7 + 0.5 * Math.max(0, Math.sin(t * 3 + ph + i * PI))));
         root.position.y = Math.sin(t * 1.6 + ph) * 0.12;
@@ -206,6 +235,11 @@ export function design(kind, G, acc, wire) {
       for (const x of [-0.9, 0.9]) M(root, G("se-gun", () => new THREE.CylinderGeometry(0.14, 0.18, 1.8, 6)), RUST, x, 0, 1.0, PI / 2, 0, 0);
       const ring = M(root, G("se-ring", () => new THREE.TorusGeometry(2.3, 0.07, 6, 32)), acc(col, 1.3), 0, 0, 0, PI / 2, 0, 0);
       M(root, G("se-ant", () => new THREE.CylinderGeometry(0.04, 0.04, 1.6, 4)), HULL, 0.8, 1.0, -0.6);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * TAU + PI / 2;
+        M(root, G("se-leg", () => new THREE.CylinderGeometry(0.07, 0.09, 1.5, 5)), RUST, Math.cos(a) * 0.9, -1.7, Math.sin(a) * 0.9, 0, 0, Math.cos(a) * 0.35);
+      }
+      M(root, G("se-stripe", () => new THREE.BoxGeometry(2.2, 0.12, 0.05)), acc(col, 1.4), 0, 0.45, 1.42);
       anims.push((t, ph) => {
         ring.rotation.z = t * 1.4 + ph;
         eye.scale.setScalar(0.85 + 0.3 * Math.max(0, Math.sin(t * 3 + ph)));
@@ -263,9 +297,14 @@ export function design(kind, G, acc, wire) {
       const rings = [
         M(root, G("lt-ring", () => new THREE.TorusGeometry(1.0, 0.05, 6, 24)), acc(col, 1.6), 0, 0, 1.6, PI / 2, 0, 0),
       ];
+      const arcs = [];
+      for (const side of [-1, 1]) {
+        arcs.push(M(root, G("lt-arc", () => new THREE.BoxGeometry(0.05, 0.05, 1.4)), acc(col, 2.0), side * 1.6, 0.2, -0.3, 0, side * 0.6, side * 0.3));
+      }
       anims.push((t, ph) => {
         core.scale.setScalar(0.7 + 0.5 * Math.abs(Math.sin(t * 9 + ph)));
         rings[0].scale.setScalar(1 + 0.4 * Math.sin(t * 6 + ph));
+        arcs.forEach((a, i) => (a.visible = Math.sin(t * 23 + ph + i * 2) > -0.2));
       });
       break;
     }
@@ -278,6 +317,9 @@ export function design(kind, G, acc, wire) {
         M(root, G("bo-spike", () => new THREE.ConeGeometry(0.22, 1.1, 5)), RUST, Math.cos(a) * 1.0, Math.sin(a) * 1.0, 0.3, PI / 2, 0, a);
       }
       M(root, G("bo-nose", () => new THREE.ConeGeometry(0.45, 1.6, 6)), BONE, 0, 0, 1.6, PI / 2, 0, 0);
+      for (let i = 0; i < 3; i++) {
+        M(root, G("bo-stripe", () => new THREE.BoxGeometry(0.9, 0.12, 0.05)), acc(col, 1.6), 0, 0.6 - i * 0.6, 1.08, 0, 0, 0.5);
+      }
       anims.push((t, ph) => {
         const h = 0.5 + 0.5 * Math.sin(t * 7 + ph);
         core.material.emissiveIntensity = 1.2 + 2.2 * h;
