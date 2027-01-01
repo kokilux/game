@@ -53,8 +53,11 @@ const HULL = new THREE.MeshStandardMaterial({ color: 0x7c766d, roughness: 0.6, m
 const BONE = new THREE.MeshStandardMaterial({ color: 0xe2d9c2, roughness: 0.5, metalness: 0.1, flatShading: true, emissive: 0x2a2620, emissiveIntensity: 1 });
 const RUST = new THREE.MeshStandardMaterial({ color: 0x8a5234, roughness: 0.7, metalness: 0.25, flatShading: true, emissive: 0x201008, emissiveIntensity: 1 });
 
-/** Outline thickness in world units. About 3-4 px on screen at the usual combat distance. */
+/** Outline thickness in world units, at least. It grows with distance, see `outlineWidth`. */
 const OUTLINE_W = 0.14;
+/** Minimum on-screen outline thickness in CSS pixels, and the largest world width allowed. */
+const OUTLINE_MIN_PX = 3;
+const OUTLINE_MAX_W = 1.0;
 const bsRadius = new Map();
 
 /**
@@ -64,6 +67,7 @@ const bsRadius = new Map();
  * Returns the outline material so the caller can dispose of it.
  */
 export function addOutlines(root, color) {
+  const lines = [];
   const mat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(color[0], color[1], color[2]),
     side: THREE.BackSide,
@@ -80,10 +84,13 @@ export function addOutlines(root, color) {
     }
     const line = new THREE.Mesh(o.geometry, mat);
     line.userData.outline = true;
+    line.userData.r = Math.max(r, 0.05);
     // the scale makes the rim a fixed width whatever the part's size
-    line.scale.setScalar(1 + OUTLINE_W / Math.max(r, 0.05));
+    line.scale.setScalar(1 + OUTLINE_W / line.userData.r);
     o.add(line);
+    lines.push(line);
   });
+  root.userData.outlines = lines;
   return mat;
 }
 
@@ -829,6 +836,11 @@ export class Scene3D {
       const born = Math.min(1, (this.t - rec.born) / 0.35);
       grp.scale.setScalar(Math.max(0.01, 1 - Math.pow(1 - born, 3)));
       for (const m of rec.accents) m.emissiveIntensity = m.userData.base * (1 + 2.2 * e.flash);
+      // keep the rim at least a few pixels thick, however far away the drone is
+      const dist = this.camera.position.distanceTo(grp.position);
+      const worldPerPx = (2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / window.innerHeight;
+      const W = Math.min(OUTLINE_MAX_W, Math.max(OUTLINE_W, OUTLINE_MIN_PX * worldPerPx));
+      for (const line of rec.lines) line.scale.setScalar(1 + W / line.userData.r);
       rec.anim(this.t, rec.phase);
     }
     for (const [id, rec] of this.entRecs) {
@@ -861,6 +873,7 @@ export class Scene3D {
     // warm outline following each part's shape
     rec.mats.push(addOutlines(rec.group, WARM_OUTLINE[kind] ?? [1.0, 0.5, 0.2]));
     rec.anim = built.anim;
+    rec.lines = rec.group.userData.outlines ?? [];
     return rec;
   }
 
