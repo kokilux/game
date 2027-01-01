@@ -83,6 +83,8 @@ function startGame() {
   S.endShown = false;
   S.bossSeen = false;
   S.hangarKey = "";
+  S.clearStats = null;
+  S.clearOpen = false;
   setHud(true);
   showOnly("");
   requestLock();
@@ -218,6 +220,10 @@ document.addEventListener("keydown", (e) => {
   }
   // playing
   if (!S.g || e.repeat) return;
+  if (S.clearOpen) {
+    if (e.code === "Enter" || e.code === "Space") dismissClear();
+    return;
+  }
   if (S.g.phase === 1) {
     if (e.code === "Enter" || e.code === "Space") S.pendDock = true;
     const idx = digitToIndex(e.code);
@@ -260,6 +266,7 @@ $("retryBtn").addEventListener("click", () => {
   startGame();
 });
 $("titleBtn").addEventListener("click", toTitle);
+$("clrBtn").addEventListener("click", dismissClear);
 $("settingsBtnTitle").addEventListener("click", () => openSettings("title"));
 $("settingsBtnPause").addEventListener("click", () => openSettings("pause"));
 $("settingsBack").addEventListener("click", closeSettings);
@@ -375,7 +382,7 @@ function handleEvents(evs) {
         break;
       case "sectorClear":
         sfx.sector();
-        banner(`宙域制圧  +${e.bonus.toLocaleString()}`, "#ffc24a", 2600);
+        S.clearStats = e.stats; // the summary screen opens in phaseUI
         break;
       case "dock":
         banner("格納庫へ帰還", "#66f0ff", 1800);
@@ -520,9 +527,63 @@ function showEnd(g) {
   exitLock();
 }
 
+const fmtTime = (sec) => {
+  const m = Math.floor(sec / 60);
+  const r = Math.floor(sec % 60);
+  return `${m}:${String(r).padStart(2, "0")}`;
+};
+
+const GRADE_COLOR = { S: "#ffc24a", A: "#66f0ff", B: "#7dff9a", C: "#e8eefc" };
+
+/** The summary after a sector is cleared: accuracy and the other counts. */
+function showClear(st, last) {
+  $("clrSub").textContent = `第${st.sector + 1}宙域　${SECTOR_NAMES[st.sector]}`;
+  $("clrTitle").textContent = last ? "最終宙域　制圧" : "宙域制圧";
+  const grade = $("clrGrade");
+  grade.textContent = st.grade;
+  grade.style.color = GRADE_COLOR[st.grade] ?? "#e8eefc";
+  const rows = [
+    ["命中率", `${Math.round(st.acc * 100)}%　<small>${st.hits} / ${st.shots} 発</small>`],
+    ["撃墜", `${st.kills} 体`],
+    ["被弾", st.taken === 0 ? "なし（無傷）" : `${st.taken} 回　<small>${Math.round(st.dmg)} ダメージ</small>`],
+    ["最大コンボ", `${st.maxCombo}`],
+    ["所要時間", fmtTime(st.time)],
+    ["獲得スコア", `${st.score.toLocaleString()}　<small>（ボーナス ${st.bonus.toLocaleString()}）</small>`],
+    ["回収破片", `${st.shards.toLocaleString()}`],
+  ];
+  $("clrStats").innerHTML = rows.map(([k, v]) => `<div class="crow"><span>${k}</span><b>${v}</b></div>`).join("");
+  $("clrBtn").textContent = last ? "結果へ（Enter）" : "格納庫へ（Enter）";
+  showOnly("clear");
+  exitLock();
+}
+
+/** Leaves the clear summary: to the hangar, or to the final result after the last sector. */
+function dismissClear() {
+  const g = S.g;
+  S.clearStats = null;
+  S.clearOpen = false;
+  if (!g) return;
+  if (g.phase === 3) {
+    S.endAt = 0;
+  } else if (g.phase === 1) {
+    S.hangarShown = true;
+    showOnly("hangar");
+    renderHangar(true);
+  }
+}
+
 /** Shows the hangar or the end screen when the simulation asks for it. */
 function phaseUI(now) {
   const g = S.g;
+  if (S.clearStats) {
+    // a sector was cleared: its summary comes first, and the game waits for it
+    if (!S.clearOpen) {
+      S.clearOpen = true;
+      exitLock();
+      showClear(S.clearStats, g.phase === 3);
+    }
+    return;
+  }
   if (g.phase === 1) {
     if (!S.hangarShown) {
       S.hangarShown = true;
@@ -576,7 +637,7 @@ function updateHud(dt, g) {
   const low = g.hp < g.maxHp * 0.3 ? 0.18 + 0.08 * Math.sin(performance.now() / 180) : 0;
   $("dmg").style.opacity = String(Math.max(S.dmgFlash * 0.9, low));
 
-  const boss = g.ents.find((e) => e.kind >= 5 && e.hp > 0);
+  const boss = g.ents.find((e) => L.isBoss(e.kind) && e.hp > 0);
   if (boss) {
     $("boss").style.display = "block";
     $("bossName").textContent = L.ENEMIES[boss.kind].name;

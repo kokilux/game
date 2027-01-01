@@ -5,7 +5,7 @@
 //  - a red wedge on the edge showing where the last hit came from
 //  - a warning when the pilot nears the edge of the combat area
 
-import { ENEMIES, arcHalf, arenaR, bearingOf, bearingOfDir, rightOf } from "./logic.js";
+import { ENEMIES, arcHalf, arenaR, bearingOf, bearingOfDir, isBoss, rightOf } from "./logic.js";
 
 const RANGE = 150; // world units from the pilot to the radar rim
 const MAX_ARROWS = 10;
@@ -147,7 +147,7 @@ export class Nav {
       const col = ENEMIES[e.kind].col;
       ctx.globalAlpha = far ? 0.5 : 1;
       ctx.fillStyle = `rgb(${col[0] * 255 | 0},${col[1] * 255 | 0},${col[2] * 255 | 0})`;
-      const r = e.kind >= 5 ? 5 : 3;
+      const r = isBoss(e.kind) ? 5 : 3;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();

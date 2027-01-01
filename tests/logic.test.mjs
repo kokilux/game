@@ -18,11 +18,60 @@ test("parity: splitmix64 and unit draws match Blood", () => {
   assert.ok(Math.abs(L.drawUnit(d) - 0.7415648787718234) < 1e-15);
 });
 
-test("parity: wave queues match Blood", () => {
-  assert.deepEqual(L.waveQueue(42n, 0, 0, 1), [1, 0, 0, 0, 0, 1]);
-  assert.deepEqual(L.waveQueue(7n, 1, 7, 2), [6, 2, 2, 1, 0]);
-  assert.deepEqual(L.waveQueue(123456789n, 2, 3, 0), [2, 0, 0, 3, 3, 1, 2, 2, 3, 0, 3, 2, 3, 2, 2, 2, 1, 1, 0, 1]);
-  assert.deepEqual(L.waveQueue(1n, 0, 7, 0), [5, 1, 2, 0]);
+test("parity: wave queues use the same draws as Blood, mapped through the sector roster", () => {
+  // The draws are the Blood ones. The kinds they pick from the roster changed when
+  // the new drones were added, so blood/game.blood is behind on this table (see DESIGN.md).
+  assert.deepEqual(L.waveQueue(42n, 0, 0, 1), [9, 8, 0, 8, 8, 1]);
+  assert.deepEqual(L.waveQueue(7n, 1, 7, 2), [6, 2, 0, 10, 8]);
+  assert.deepEqual(L.waveQueue(123456789n, 2, 3, 0), [9, 4, 2, 3, 8, 8, 9, 9, 10, 4, 8, 11, 10, 4, 2, 0, 8, 3, 11, 12]);
+  assert.deepEqual(L.waveQueue(1n, 0, 7, 0), [5, 1, 8, 0]);
+});
+
+test("each sector adds drones: 4, then 8, then 10 kinds", () => {
+  assert.equal(L.ROSTER[0].length, 4);
+  assert.equal(L.ROSTER[1].length, 8);
+  assert.equal(L.ROSTER[2].length, 10);
+  for (let s = 0; s < 3; s++) {
+    for (let seed = 1n; seed < 20n; seed++) {
+      for (let w = 0; w < 7; w++) {
+        for (const k of L.waveQueue(seed, s, w, 1)) assert.ok(L.ROSTER[s].includes(k), `sector ${s} got kind ${k}`);
+      }
+    }
+  }
+  // the first sector's roster does not include the kinds added later
+  assert.ok(!L.ROSTER[0].includes(11));
+  assert.ok(L.ROSTER[2].includes(11));
+});
+
+test("bosses are 5..7 only; the new drones are not bosses", () => {
+  assert.ok(L.isBoss(5) && L.isBoss(6) && L.isBoss(7));
+  for (let k = 0; k < 13; k++) if (k < 5 || k > 7) assert.ok(!L.isBoss(k), `kind ${k}`);
+});
+
+test("the kamikaze blows up on contact and is gone", () => {
+  const g = L.newGame(4, 1);
+  g.ents = [];
+  g.inv = 0;
+  g.ents.push({ id: 999, px: 0.5, py: 0, pz: 0.5, qx: 0.5, qy: 0, qz: 0.5, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, hp: 18, maxHp: 18, kind: 12, t: 0, fire: 9, flash: 0, orb: 0 });
+  const hp0 = g.hp;
+  L.step(g, L.noInput(), L.SIM_DT);
+  assert.ok(g.hp < hp0, "took damage");
+  assert.equal(g.ents.length, 0, "removed");
+  assert.ok(g.evs.some((e) => e.t === "boom"));
+});
+
+test("a sector clear reports accuracy, damage and grade", () => {
+  const g = L.newGame(4, 1);
+  g.ents = [];
+  g.sec.shots = 10;
+  g.sec.hits = 7;
+  g.shots = 10;
+  g.hits = 7;
+  const st = L.sectorStats(g, 500);
+  assert.ok(Math.abs(st.acc - 0.7) < 1e-12);
+  assert.equal(st.grade, "S");
+  g.sec.taken = 2;
+  assert.equal(L.sectorStats(g, 0).grade, "A");
 });
 
 test("the same seed gives the same run", () => {

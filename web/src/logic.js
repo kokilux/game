@@ -80,6 +80,24 @@ export const ENEMIES = [
   { name: "続啼（マター）", col: [1.0, 0.25, 0.55], hp: 950, spd: 5, acc: 7, r: 5.5, score: 3000, want: 30, rof: 1.4, bspd: 26, bdmg: 10 },
   { name: "双哭声（ツイン）", col: [1.0, 0.55, 0.9], hp: 1500, spd: 11, acc: 22, r: 4.5, score: 5000, want: 24, rof: 1.1, bspd: 34, bdmg: 9 },
   { name: "心核の残滓（コア）", col: [0.75, 0.3, 1.0], hp: 2400, spd: 6.5, acc: 9, r: 6.5, score: 9000, want: 28, rof: 1.0, bspd: 30, bdmg: 12 },
+  { name: "哨戒機（セントリー）", col: [1.0, 0.9, 0.35], hp: 30, spd: 2.5, acc: 4, r: 1.6, score: 140, want: 70, rof: 0.95, bspd: 48, bdmg: 7 },
+  { name: "群蜂（スウォーム）", col: [0.35, 1.0, 0.85], hp: 7, spd: 18, acc: 40, r: 1.0, score: 60, want: 4, rof: 0, bspd: 0, bdmg: 0 },
+  { name: "機雷撒き（ミネ）", col: [0.35, 0.5, 1.0], hp: 70, spd: 6, acc: 8, r: 2.0, score: 230, want: 36, rof: 2.0, bspd: 24, bdmg: 7 },
+  { name: "閃光（ライトニング）", col: [1.0, 0.98, 0.7], hp: 20, spd: 14, acc: 26, r: 1.3, score: 210, want: 42, rof: 1.9, bspd: 72, bdmg: 9 },
+  { name: "自爆殻（ボム）", col: [1.0, 0.12, 0.02], hp: 18, spd: 15, acc: 30, r: 1.6, score: 150, want: 0, rof: 0, bspd: 0, bdmg: 22 },
+];
+
+/** Bosses are the kinds 5..7. Every other kind is a regular drone. */
+export const isBoss = (k) => k >= 5 && k <= 7;
+
+/**
+ * Which drones appear in each sector (宙域). Each sector adds new kinds, so the
+ * enemy mix changes as the pilot goes deeper.
+ */
+export const ROSTER = [
+  [0, 1, 8, 9],
+  [0, 1, 2, 4, 8, 9, 10, 12],
+  [0, 1, 2, 3, 4, 8, 9, 10, 11, 12],
 ];
 
 export const UPGRADES = [
@@ -173,6 +191,36 @@ export function upOf(yaw, pitch) {
  *  `assist` turns on the aim assist (sticky aim near drones, bullets drift toward drones). */
 export const DEFAULT_SETTINGS = { sens: 1.0, invertY: false, assist: true };
 
+/** Counters for one sector (宙域). Reset when a sector starts. */
+export function newSectorStats(score0) {
+  return { kills: 0, shots: 0, hits: 0, taken: 0, dmg: 0, time: 0, maxCombo: 0, score0 };
+}
+
+/** The summary shown when a sector is cleared. */
+export function sectorStats(g, bonus) {
+  const s = g.sec;
+  const acc = s.shots > 0 ? s.hits / s.shots : 0;
+  let grade = "C";
+  if (acc >= 0.7 && s.taken === 0) grade = "S";
+  else if (acc >= 0.55) grade = "A";
+  else if (acc >= 0.35) grade = "B";
+  return {
+    sector: g.sector,
+    kills: s.kills,
+    shots: s.shots,
+    hits: s.hits,
+    acc,
+    taken: s.taken,
+    dmg: s.dmg,
+    time: s.time,
+    maxCombo: s.maxCombo,
+    score: g.score - s.score0,
+    bonus,
+    shards: g.shards,
+    grade,
+  };
+}
+
 export function newGame(seed, difficulty, settings = DEFAULT_SETTINGS) {
   const g = {
     settings: { ...DEFAULT_SETTINGS, ...settings },
@@ -191,6 +239,8 @@ export function newGame(seed, difficulty, settings = DEFAULT_SETTINGS) {
     logs: [],
     diff: difficulty,
     kills: 0, shots: 0, hits: 0, time: 0,
+    taken: 0, dmgTaken: 0, maxCombo: 0,
+    sec: newSectorStats(0),
     calm: 0, nodmg: true,
     shake: 0, hitstop: 0,
     msg: "砕帯への侵入を開始", msgT: 4,
@@ -227,22 +277,22 @@ export function waveQueue(seed, sector, wave, difficulty) {
   const d0 = drawNext(BigInt.asUintN(64, BigInt(seed) + BigInt(sector * 7919 + wave * 104729)));
   let rs = d0.s;
   const out = [];
+  const roster = ROSTER[clampu(sector, 0, ROSTER.length - 1)];
   if (isBossWave(wave)) {
     out.push(bossOf(sector));
     const adds = 3 + sector;
     for (let i = 0; i < adds; i++) {
       const dd = drawNext(rs);
       rs = dd.s;
-      out.push(drawBelow(dd, 3));
+      out.push(roster[drawBelow(dd, roster.length)]);
     }
     return out;
   }
   const n = 6 + wave * 2 + sector * 4 + DIFFICULTIES[difficulty].extra;
-  const pool = 2 + sector;
   for (let i = 0; i < n; i++) {
     const dd = drawNext(rs);
     rs = dd.s;
-    out.push(clampu(drawBelow(dd, pool), 0, 4));
+    out.push(roster[drawBelow(dd, roster.length)]);
   }
   return out;
 }
@@ -292,6 +342,7 @@ function fireWeapon(g, w) {
     pushBullet(g, g.px + a.x * 2, g.py + a.y * 2, g.pz + a.z * 2, dx, dy, dz, wep.speed, dmg, 0, w, wep.homing, wep.aoe);
   }
   g.shots += 1;
+  g.sec.shots += 1;
   g.evs.push({ t: "shot", w, x: g.px, y: g.py, z: g.pz });
 }
 
@@ -319,6 +370,19 @@ function enemyFire(g, e) {
     const b = rndBelow(g, 4);
     const t = (b * TAU) / 4 + e.t * 0.7;
     pushBullet(g, e.px, e.py, e.pz, dx + Math.cos(t) * 12, dy, dz + Math.sin(t) * 12, E.bspd, dmg, 1, 6, 0, 0);
+  } else if (k === 10) {
+    // mine layer: a slow ring of six, spun a little each time
+    for (let i = 0; i < 6; i++) {
+      const t = (i * TAU) / 6 + e.t * 0.5;
+      pushBullet(g, e.px, e.py, e.pz, Math.cos(t), 0, Math.sin(t), E.bspd, dmg, 1, 10, 0, 0);
+    }
+  } else if (k === 11) {
+    // lightning: three fast rounds in a tight fan
+    for (let i = -1; i <= 1; i++) {
+      const sa = Math.sin(i * 0.05);
+      const ca = Math.cos(i * 0.05);
+      pushBullet(g, e.px, e.py, e.pz, dx * ca - dz * sa, dy, dx * sa + dz * ca, E.bspd, dmg, 1, 11, 0, 0);
+    }
   } else if (k === 7) {
     for (let i = 0; i < 8; i++) {
       const t = (i * TAU) / 8 + e.t * 0.4;
@@ -465,6 +529,10 @@ export function hurtPlayer(g, dmg, ox = g.px, oy = g.py, oz = g.pz) {
   if (g.inv > 0 || !g.alive) return;
   const d = dmg * statArmor(g);
   g.hp -= d;
+  g.taken += 1;
+  g.dmgTaken += d;
+  g.sec.taken += 1;
+  g.sec.dmg += d;
   g.inv = 0.35;
   g.calm = 0;
   g.nodmg = false;
@@ -514,11 +582,14 @@ function spawnEnt(g, kind) {
     hp, maxHp: hp, kind,
     t: 0, fire: fire0, flash: 0, orb: orb0,
   });
-  if (kind >= 5) {
+  if (isBoss(kind)) {
     g.boss = kind;
     unlockLog(g, kind + 9);
   }
 }
+
+/** Damage dealt on contact, by kind. */
+const CONTACT_DMG = { 1: 14, 9: 5, 12: 22 };
 
 function stepEnt(g, e, dt, snapshot) {
   const E = ENEMIES[e.kind];
@@ -589,12 +660,18 @@ function stepEnt(g, e, dt, snapshot) {
     e.fire = E.rof / (diff(g).aggro * relief(g));
   }
 
-  // the crawler hits on contact
-  if (e.kind === 1 && dist < E.r + 1.8) {
-    hurtPlayer(g, 14, e.px, e.py, e.pz);
-    e.vx -= nx * 30;
-    e.vy -= ny * 30;
-    e.vz -= nz * 30;
+  // contact: the crawler and the swarm hit and bounce; the kamikaze blows up
+  const contact = CONTACT_DMG[e.kind];
+  if (contact !== undefined && dist < E.r + 1.8) {
+    hurtPlayer(g, contact, e.px, e.py, e.pz);
+    if (e.kind === 12) {
+      e.hp = 0;
+      g.evs.push({ t: "boom", size: E.r * 2.4, x: e.px, y: e.py, z: e.pz });
+    } else {
+      e.vx -= nx * 30;
+      e.vy -= ny * 30;
+      e.vz -= nz * 30;
+    }
   }
 }
 
@@ -680,6 +757,9 @@ function segHit(ax, ay, az, bx, by, bz, cx, cy, cz, r) {
 
 function killEnt(g, e) {
   g.kills += 1;
+  g.sec.kills += 1;
+  g.maxCombo = Math.max(g.maxCombo, g.combo + 1);
+  g.sec.maxCombo = Math.max(g.sec.maxCombo, g.combo + 1);
   g.combo += 1;
   g.comboT = statCombo(g);
   const mult = 1 + 0.1 * clampu(g.combo, 0, 50);
@@ -689,7 +769,7 @@ function killEnt(g, e) {
   g.picks.push({ px: e.px, py: e.py, pz: e.pz, n, t: 0 });
   g.evs.push({ t: "kill", kind: e.kind, x: e.px, y: e.py, z: e.pz, score: pts, shards: n });
   g.evs.push({ t: "boom", size: ENEMIES[e.kind].r, x: e.px, y: e.py, z: e.pz });
-  if (e.kind >= 5) {
+  if (isBoss(e.kind)) {
     g.evs.push({ t: "bossDead", boss: e.kind, score: pts });
     g.hitstop = 0.3;
   } else {
@@ -702,6 +782,7 @@ function hitEnt(g, e, dmg) {
   e.hp -= dmg;
   e.flash = 1;
   g.hits += 1;
+  g.sec.hits += 1;
   g.evs.push({ t: "hit", kind: e.kind, x: e.px, y: e.py, z: e.pz, dmg });
   if (e.hp <= 0) killEnt(g, e);
 }
@@ -800,7 +881,7 @@ function waveTick(g) {
   const spts = Math.floor(sb * statScore(g));
   g.score += spts;
   g.shards += 30;
-  g.evs.push({ t: "sectorClear", sector: g.sector, bonus: spts });
+  g.evs.push({ t: "sectorClear", sector: g.sector, bonus: spts, stats: sectorStats(g, spts) });
   unlockLog(g, 7 + g.sector);
   if (g.sector === SECTORS - 1) {
     g.phase = 3;
@@ -817,6 +898,7 @@ function waveTick(g) {
 /** Leaves the hangar and starts the next sector. */
 export function nextSector(g) {
   g.sector += 1;
+  g.sec = newSectorStats(g.score);
   g.wave = 0;
   g.phase = 0;
   g.nodmg = true;
@@ -863,6 +945,7 @@ export function step(g, inp, dt) {
     return g;
   }
   g.time += dt;
+  g.sec.time += dt;
   g.inv = clampf(g.inv - dt, 0, 10);
   g.msgT -= dt;
   g.shake = clampf(g.shake - dt * 1.5, 0, 1.4);

@@ -29,9 +29,11 @@ function mulberry32(seed) {
 
 // ---------- shared materials ----------
 
-const HULL = new THREE.MeshStandardMaterial({ color: 0x3a3530, roughness: 0.75, metalness: 0.35, flatShading: true });
-const BONE = new THREE.MeshStandardMaterial({ color: 0xb7ae98, roughness: 0.6, metalness: 0.1, flatShading: true });
-const RUST = new THREE.MeshStandardMaterial({ color: 0x5a3020, roughness: 0.8, metalness: 0.25, flatShading: true });
+// The hulls are light enough to read against the black void. Each drone also gets
+// a rim glow in its own colour (see makeEnt), so its silhouette stays visible.
+const HULL = new THREE.MeshStandardMaterial({ color: 0x7c766d, roughness: 0.6, metalness: 0.3, flatShading: true, emissive: 0x1c1a18, emissiveIntensity: 1 });
+const BONE = new THREE.MeshStandardMaterial({ color: 0xe2d9c2, roughness: 0.5, metalness: 0.1, flatShading: true, emissive: 0x2a2620, emissiveIntensity: 1 });
+const RUST = new THREE.MeshStandardMaterial({ color: 0x8a5234, roughness: 0.7, metalness: 0.25, flatShading: true, emissive: 0x201008, emissiveIntensity: 1 });
 
 // ---------- drone designs ----------
 // Each design is built in its own local space with forward = +Z (the way a drone faces).
@@ -196,6 +198,95 @@ export function design(kind, G, acc, wire) {
       });
       break;
     }
+    case 8: {
+      // 哨戒機 (sentry): a flat turret on a stand, with a tracking eye and a scanner ring
+      M(root, G("se-base", () => new THREE.CylinderGeometry(1.2, 1.5, 0.5, 10)), HULL, 0, -0.9, 0);
+      M(root, G("se-disc", () => new THREE.CylinderGeometry(1.7, 1.7, 0.6, 12)), BONE, 0, 0.1, 0, PI / 2, 0, 0);
+      const eye = M(root, G("se-eye", () => new THREE.SphereGeometry(0.55, 12, 10)), acc(col, 2.2), 0, 0, 0.75);
+      for (const x of [-0.9, 0.9]) M(root, G("se-gun", () => new THREE.CylinderGeometry(0.14, 0.18, 1.8, 6)), RUST, x, 0, 1.0, PI / 2, 0, 0);
+      const ring = M(root, G("se-ring", () => new THREE.TorusGeometry(2.3, 0.07, 6, 32)), acc(col, 1.3), 0, 0, 0, PI / 2, 0, 0);
+      M(root, G("se-ant", () => new THREE.CylinderGeometry(0.04, 0.04, 1.6, 4)), HULL, 0.8, 1.0, -0.6);
+      anims.push((t, ph) => {
+        ring.rotation.z = t * 1.4 + ph;
+        eye.scale.setScalar(0.85 + 0.3 * Math.max(0, Math.sin(t * 3 + ph)));
+        root.rotation.y = Math.sin(t * 0.7 + ph) * 0.25;
+      });
+      break;
+    }
+    case 9: {
+      // 群蜂 (swarm): a small fast body with flapping shard wings and a glowing tail
+      M(root, G("sw-body", () => new THREE.ConeGeometry(0.55, 2.2, 6)), HULL, 0, 0, 0.2, PI / 2, 0, 0);
+      const wings = [];
+      for (const side of [-1, 1]) {
+        const w = new THREE.Group();
+        w.position.set(side * 0.35, 0.1, 0);
+        root.add(w);
+        M(w, G("sw-wing", () => new THREE.BoxGeometry(1.9, 0.06, 0.9)), BONE, side * 0.95, 0, 0);
+        wings.push({ w, side });
+      }
+      const tail = M(root, G("sw-tail", () => new THREE.SphereGeometry(0.34, 8, 6)), acc(col, 2.6), 0, 0, -1.3);
+      anims.push((t, ph) => {
+        for (const { w, side } of wings) w.rotation.z = side * (0.25 + 0.7 * Math.abs(Math.sin(t * 16 + ph)));
+        tail.scale.setScalar(0.8 + 0.4 * Math.sin(t * 20 + ph));
+      });
+      break;
+    }
+    case 10: {
+      // 機雷撒き (mine layer): a round hull with six hanging mine pods and blue lamps
+      M(root, G("mi-hull", () => new THREE.SphereGeometry(1.25, 14, 10)), HULL, 0, 0, 0);
+      M(root, G("mi-belt", () => new THREE.TorusGeometry(1.3, 0.12, 6, 24)), RUST, 0, 0, 0, PI / 2, 0, 0);
+      const pods = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU;
+        const pod = new THREE.Group();
+        pod.position.set(Math.cos(a) * 1.55, 0, Math.sin(a) * 1.55);
+        root.add(pod);
+        M(pod, G("mi-pod", () => new THREE.SphereGeometry(0.38, 10, 8)), BONE, 0, -0.3, 0);
+        M(pod, G("mi-spike", () => new THREE.ConeGeometry(0.1, 0.5, 4)), RUST, 0, -0.9, 0, PI, 0, 0);
+        pods.push(pod);
+      }
+      const lamp = M(root, G("mi-lamp", () => new THREE.SphereGeometry(0.4, 10, 8)), acc(col, 2.0), 0, 0.9, 0);
+      anims.push((t, ph) => {
+        pods.forEach((p, i) => (p.position.y = Math.sin(t * 2 + ph + i) * 0.18));
+        lamp.scale.setScalar(0.8 + 0.3 * Math.sin(t * 4 + ph));
+        root.rotation.y = t * 0.3;
+      });
+      break;
+    }
+    case 11: {
+      // 閃光 (lightning): a slim arrow body with bright fins and a charging core at the nose
+      M(root, G("lt-body", () => new THREE.ConeGeometry(0.7, 3.4, 6)), HULL, 0, 0, 0, PI / 2, 0, 0);
+      for (const side of [-1, 1]) {
+        M(root, G("lt-fin", () => new THREE.BoxGeometry(1.6, 0.08, 1.2)), BONE, side * 0.9, 0, -0.6, 0, 0, side * 0.35);
+      }
+      const core = M(root, G("lt-core", () => new THREE.SphereGeometry(0.5, 12, 10)), acc(col, 2.8), 0, 0, 2.0);
+      const rings = [
+        M(root, G("lt-ring", () => new THREE.TorusGeometry(1.0, 0.05, 6, 24)), acc(col, 1.6), 0, 0, 1.6, PI / 2, 0, 0),
+      ];
+      anims.push((t, ph) => {
+        core.scale.setScalar(0.7 + 0.5 * Math.abs(Math.sin(t * 9 + ph)));
+        rings[0].scale.setScalar(1 + 0.4 * Math.sin(t * 6 + ph));
+      });
+      break;
+    }
+    case 12: {
+      // 自爆殻 (kamikaze): a dented shell with a cracked, overheating core and nose spikes
+      M(root, G("bo-shell", () => new THREE.DodecahedronGeometry(1.2, 0)), HULL, 0, 0, 0);
+      const core = M(root, G("bo-core", () => new THREE.IcosahedronGeometry(0.8, 0)), acc(col, 2.4), 0, 0, 0);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * TAU;
+        M(root, G("bo-spike", () => new THREE.ConeGeometry(0.22, 1.1, 5)), RUST, Math.cos(a) * 1.0, Math.sin(a) * 1.0, 0.3, PI / 2, 0, a);
+      }
+      M(root, G("bo-nose", () => new THREE.ConeGeometry(0.45, 1.6, 6)), BONE, 0, 0, 1.6, PI / 2, 0, 0);
+      anims.push((t, ph) => {
+        const h = 0.5 + 0.5 * Math.sin(t * 7 + ph);
+        core.material.emissiveIntensity = 1.2 + 2.2 * h;
+        core.scale.setScalar(0.9 + 0.2 * h);
+        root.rotation.z = Math.sin(t * 2 + ph) * 0.15;
+      });
+      break;
+    }
+    case 7:
     default: {
       // 心核の残滓 (core, boss): a dark crystal, a wire shell, shards circling it
       const crystal = M(root, G("co-crystal", () => new THREE.OctahedronGeometry(3.0, 0)), acc(col, 0.9, false, 0x1d0a2a), 0, 0, 0);
@@ -219,6 +310,7 @@ export function design(kind, G, acc, wire) {
         halos[0].rotation.z = t * 0.5;
         halos[1].rotation.y = -t * 0.35;
       });
+      break;
     }
   }
   return { root, anim: (t, ph) => anims.forEach((f) => f(t, ph)) };
@@ -672,6 +764,23 @@ export class Scene3D {
     const rec = { group: null, accents: [], mats: [], born: this.t, phase: e.id * 1.7, anim: () => {} };
     const built = design(kind, G, acc, wire);
     rec.group = built.root;
+    // rim glow: a back-facing shell in the drone's colour, so its outline reads against the void
+    const col = ENEMIES[kind].col;
+    const glow = new THREE.Mesh(
+      this.geo("glow", () => new THREE.SphereGeometry(1, 16, 12)),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(col[0], col[1], col[2]),
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    glow.scale.setScalar(ENEMIES[kind].r * 2.1);
+    rec.mats.push(glow.material);
+    rec.group.add(glow);
     rec.anim = built.anim;
     return rec;
   }
