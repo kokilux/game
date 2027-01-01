@@ -44,3 +44,12 @@ test "a full run of idle frames never breaks the pilot state" {
     assert g.hp >= 0.0
     assert g.px * g.px + g.py * g.py + g.pz * g.pz <= 260.0 * 260.0 + 1.0
 }
+
+test "draw_unit stays in [0, 1)" {
+    let d = draw_next(42)
+    assert d.v.to_f64() >= 0.0
+    let u = draw_unit(d)
+    assert u >= 0.0
+    assert u < 1.0
+    assert u > 0.7
+}

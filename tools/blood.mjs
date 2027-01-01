@@ -3,6 +3,7 @@
 //
 //   node tools/blood.mjs check   # type-check every blood/*.blood file
 //   node tools/blood.mjs test    # check, then run every test in the REPL
+//   node tools/blood.mjs eval "<expr>" ...  # load, then evaluate expressions
 //
 // The REPL holds one definition per input, so a file is cut into top-level
 // definitions first. `namespace` lines are dropped: the REPL has no namespace.
@@ -70,7 +71,7 @@ const cmd = process.argv[2] ?? "check";
 const all = files();
 const texts = Object.fromEntries(all);
 
-if (cmd === "check" || cmd === "test") {
+if (cmd === "check" || cmd === "test" || cmd === "eval") {
   const blood = await load();
   const rep = await blood.check(texts);
   if (!rep.ok) console.log(rep.text);
@@ -113,6 +114,13 @@ if (cmd === "check" || cmd === "test") {
     pending = next;
   }
   console.log(`repl: ${fed} definition(s) loaded`);
+  if (cmd === "eval") {
+    for (const expr of process.argv.slice(3)) {
+      const r = await blood.evaluate(expr);
+      console.log(`${expr} => ${r.kind} ${r.text ?? ""}`);
+    }
+    process.exit(0);
+  }
   let pass = 0;
   const fails = [];
   for (const [path, src] of all) {

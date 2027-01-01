@@ -66,9 +66,23 @@ pub fn draw_next(s: u64) -> Draw {
     Draw { v: z2 ^ (z2 >> 31), s: s1 }
 }
 
-pub fn draw_unit(d: Draw) -> f64 { (d.v.to_f64()) * 0.00000000000000000054210108624275221700372640043497 }
+pub fn draw_unit(d: Draw) -> f64 { (d.v.to_f64()) / 18446744073709551616.0 }
 
 pub fn draw_below(d: Draw, n: u64) -> u64 { d.v % n }
+
+/// Next uniform f64 in [0, 1); advances the game's generator.
+pub fn rnd(mut g: Game) -> f64 {
+    let d = draw_next(g.rs)
+    g.rs = d.s
+    draw_unit(d)
+}
+
+/// Next integer in [0, n); advances the game's generator.
+pub fn rnd_below(mut g: Game, n: u64) -> u64 {
+    let d = draw_next(g.rs)
+    g.rs = d.s
+    draw_below(d, n)
+}
 
 // ---------- types ----------
 
@@ -697,8 +711,6 @@ pub fn fire_weapon(mut g: Game, w: u64) {
     let a = aim_of(g.yaw, g.pitch)
     let r = right_of(g.yaw)
     let u = up_of(g.yaw, g.pitch)
-    let d = draw_next(g.rs)
-    g.rs = d.s
     let n = wep_pellets(w)
     let spread = wep_spread(w)
     let dmg = wep_dmg(w) * stat_dmg(g)
@@ -707,8 +719,8 @@ pub fn fire_weapon(mut g: Game, w: u64) {
     let aoe = wep_aoe(w)
     loop (i: u64 = 0) {
         if i >= n { break () }
-        let a1 = (draw_unit(d) - 0.5) * 2.0 * spread
-        let a2 = (draw_unit(d) - 0.5) * 2.0 * spread
+        let a1 = (rnd(mut g) - 0.5) * 2.0 * spread
+        let a2 = (rnd(mut g) - 0.5) * 2.0 * spread
         let dx = a.x + r.x * a1 + u.x * a2
         let dy = a.y + r.y * a1 + u.y * a2
         let dz = a.z + r.z * a1 + u.z * a2
@@ -725,8 +737,6 @@ pub fn enemy_fire(mut g: Game, e: Ent) {
     let dy = g.py - e.p.y
     let dz = g.pz - e.p.z
     let spd = ent_bspd(e.kind)
-    let d = draw_next(g.rs)
-    g.rs = d.s
     let aggro = diff_aggro(g.diff) * relief(g)
     if e.kind == 3 {
         loop (i: u64 = 0) {
@@ -747,20 +757,20 @@ pub fn enemy_fire(mut g: Game, e: Ent) {
             continue(i + 1)
         }
     } else if e.kind == 6 {
-        let b = draw_below(d, 4)
+        let b = rnd_below(mut g, 4)
         let t = (b.to_f64()) * TAU / 4.0 + e.t * 0.7
         push_bullet(mut g, e.p.x, e.p.y, e.p.z, dx + t.cos() * 12.0, dy, dz + t.sin() * 12.0, spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 6, 0.0, 0.0)
     } else if e.kind == 7 {
         loop (i: u64 = 0) {
             if i >= 8 { break () }
             let t = (i.to_f64()) * TAU / 8.0 + e.t * 0.4
-            push_bullet(mut g, e.p.x, e.p.y, e.p.z, t.cos(), (draw_unit(d) - 0.5) * 0.6, t.sin(), spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 7, 3.0, 0.0)
+            push_bullet(mut g, e.p.x, e.p.y, e.p.z, t.cos(), (rnd(mut g) - 0.5) * 0.6, t.sin(), spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 7, 3.0, 0.0)
             continue(i + 1)
         }
         push_bullet(mut g, e.p.x, e.p.y, e.p.z, dx, dy, dz, spd * 0.8, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, 7, 0.0, 0.0)
     } else {
         let err = (1.0 - 0.85 * aggro) * 0.9
-        let j = (draw_unit(d) - 0.5) * err
+        let j = (rnd(mut g) - 0.5) * err
         push_bullet(mut g, e.p.x, e.p.y, e.p.z, dx + j * len3(dx, dy, dz), dy + j * len3(dx, dy, dz) * 0.5, dz + j * len3(dx, dy, dz), spd, ent_bdmg(e.kind) * diff_dmg(g.diff), 1, e.kind, 0.0, 0.0)
     }
     g.evs.push(Ev.EShot { x: e.p.x, y: e.p.y, z: e.p.z })
@@ -777,7 +787,7 @@ pub fn relief(g: Game) -> f64 {
 
 pub fn step_player(mut g: Game, inp: Input, dt: f64) {
     let sens = 0.0022
-    g.yaw = ang_norm(g.yaw - inp.mx * sens)
+    g.yaw = ang_norm(g.yaw + inp.mx * sens)
     g.pitch = clampf(g.pitch - inp.my * sens, -1.45, 1.45)
     g.roll = ang_norm(g.roll + inp.roll * 2.4 * dt)
     let f = aim_of(g.yaw, g.pitch)
@@ -875,13 +885,15 @@ pub fn rank_of(g: Game) -> str {
 pub fn spawn_ent(mut g: Game, kind: u64) {
     let d = draw_next(g.rs)
     g.rs = d.s
-    let a = draw_unit(d) * TAU
-    let b = (draw_unit(d) - 0.5) * PI
-    let rad = 70.0 + draw_unit(d) * 90.0
+    let a = rnd(mut g) * TAU
+    let b = (rnd(mut g) - 0.5) * PI
+    let rad = 70.0 + rnd(mut g) * 90.0
     let x = g.px + a.cos() * b.cos() * rad
     let y = g.py + b.sin() * rad * 0.6
     let z = g.pz + a.sin() * b.cos() * rad
     let hp = ent_hp(kind) * diff_hp(g.diff) * (1.0 + 0.12 * (g.sector.to_f64()) + 0.05 * (g.wave.to_f64()))
+    let fire0 = 1.0 + rnd(mut g) * 1.5
+    let orb0 = rnd(mut g) * TAU
     g.ents.push(Ent {
         p: V3 { x: x, y: y, z: z }
         v: V3 { x: 0.0, y: 0.0, z: 0.0 }
@@ -894,10 +906,10 @@ pub fn spawn_ent(mut g: Game, kind: u64) {
         t: 0.0
         seed: d.v
         r: ent_r(kind)
-        fire: 1.0 + draw_unit(d) * 1.5
+        fire: fire0
         state: 0
         flash: 0.0
-        orb: draw_unit(d) * TAU
+        orb: orb0
     })
     if kind >= 5 {
         g.boss = kind
@@ -1247,7 +1259,7 @@ pub fn buy(mut g: Game, id: u64) {
     g.shards -= cost
     g.ups[id] = lv + 1
     g.max_hp = stat_max_hp(g)
-    g.hp = clampf(g.hp + 30.0, 0.0, g.max_hp)
+    if id == 0 { g.hp = clampf(g.hp + 30.0, 0.0, g.max_hp) }
     g.max_en = stat_energy(g)
     g.evs.push(Ev.Upgrade { id: id, level: lv + 1, cost: cost })
 }

@@ -1,28 +1,55 @@
 # SHATTERBELT（シャッターベルト）
 
 砕けた巨大リング「グランド・リング」の残骸帯（砕帯）を舞台にした 3D アリーナ・シューター。
-ゲームロジックは [Blood](https://github.com/anomalyco/blood) 言語で書かれています。
 
-詳しい設計は [docs/DESIGN.md](docs/DESIGN.md) を参照してください。
+- **ルール（仕様）**: [Blood](https://github.com/anomalyco/blood) で書かれた `blood/game.blood`。
+- **ブラウザ版**: 同じルールを JavaScript に移植し、three.js（WebGL）で描画する `web/`。
+
+設計は [docs/DESIGN.md](docs/DESIGN.md) を参照してください。
+
+## 遊び方（ブラウザ）
+
+```sh
+npm install
+npm run serve          # http://localhost:8080 を開く
+```
+
+| 操作 | 内容 |
+| --- | --- |
+| マウス | 照準（クリックで視点操作を開始） |
+| W / A / S / D | 前後左右に移動 |
+| R / F | 上昇 / 下降 |
+| Q / E | ロール |
+| Space / 左クリック | 射撃（押しっぱなし可） |
+| Shift | ブースト（エネルギーを消費） |
+| 1 / 2 / 3 | 兵装切替（パルス・スピア / スラッグ・スピッター / ホーミング・バースト） |
+| Esc | 一時停止（回収記録の閲覧） |
+| 格納庫で 1〜0 / Enter | 強化の購入 / 次の宙域へ出撃 |
 
 ## 構成
 
 | パス | 内容 |
 | --- | --- |
-| `blood/game.blood` | ゲーム本体（世界観の文言、武装、敵、ウェーブ、アップグレード、難易度、`step` / `view`） |
-| `blood/game_tests.blood` | テスト（`test "..." { assert ... }`） |
-| `tools/blood.mjs` | 実際の Blood コンパイラ（WebAssembly 版、Blood 0.0.29）で型チェックし、REPL でテストを走らせる |
+| `blood/game.blood` | Blood 版のゲーム本体（仕様） |
+| `blood/game_tests.blood` | Blood 版のテスト |
+| `web/src/logic.js` | ルールの JS 移植（描画非依存、乱数・ウェーブは Blood と一致） |
+| `web/src/render.js` | WebGL 描画（three.js） |
+| `web/src/audio.js` | 効果音（Web Audio、音声ファイルなし） |
+| `web/src/main.js` | 入力、固定 60Hz の更新ループ、HUD、格納庫・ポーズ・終了画面 |
+| `index.html` | ページ本体 |
+| `tests/logic.test.mjs` | JS 版のテスト（Blood の値との照合を含む） |
+| `tools/blood.mjs` | Blood コンパイラ（WebAssembly 版、0.0.29）で型チェックとテスト |
 
 ## 開発
 
 ```sh
-npm install
-npm run blood:check   # 型チェック
-npm run blood:test    # 型チェック + テスト実行（約30秒）
+npm test               # JS 版のテスト（15 件）
+npm run blood:check    # Blood 版の型チェック
+npm run blood:test     # Blood 版の型チェック + テスト（約30秒）
 ```
 
-## 現状
+## 注意
 
-- `blood/game.blood` は Blood 0.0.29 の型チェックを通過。
-- テスト 6 件（決定性、被弾と死亡、ウェーブ構成、600 フレームの安定性など）が通過。
-- **未実装**: 3D 描画と入力の受け口。詳細は [docs/DESIGN.md](docs/DESIGN.md) の「実装状況」。
+- ブラウザ版の描画は、コードとして作成し配信・モジュール解決まで確認しています。
+  実機のブラウザでの目視確認は、この環境ではヘッドレスブラウザを入手できず未実施です。
+- 難易度（敵の数・攻撃頻度）は自動操縦のボットで粗く確認しただけです。実プレイでの調整が必要です。
