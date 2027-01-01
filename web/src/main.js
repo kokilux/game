@@ -523,6 +523,9 @@ function showEnd(g) {
     `撃墜 ${g.kills}　／　命中率 ${acc}%<br>` +
     `難易度 ${L.DIFFICULTIES[g.diff].name}　／　シード ${S.seed}<br>` +
     `回収記録 ${g.logs.length} / ${L.LOGS.length}`;
+  $("endBreak").innerHTML =
+    `<b>撃墜内訳</b>　${breakdownKills(g.runKillsBy)}<br>` +
+    `<b>被弾内訳</b>　${breakdownDamage(g.runDmgBy)}`;
   showOnly("end");
   exitLock();
 }

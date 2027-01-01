@@ -363,3 +363,14 @@ test("a sector clear lists kills and hits by enemy type", () => {
   st.dmgBy[8].n = 99;
   assert.equal(g.sec.dmgBy[8].n, 2);
 });
+
+test("the run totals by enemy type keep counting across sectors", () => {
+  const g = L.newGame(7, 1);
+  g.inv = 0;
+  L.hurtPlayer(g, 10, g.px, g.py, g.pz, 8);
+  g.sec = L.newSectorStats(g.score); // a new sector resets the sector counters only
+  g.inv = 0;
+  L.hurtPlayer(g, 10, g.px, g.py, g.pz, 8);
+  assert.equal(g.sec.dmgBy[8].n, 1);
+  assert.equal(g.runDmgBy[8].n, 2);
+});

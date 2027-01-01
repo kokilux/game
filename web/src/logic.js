@@ -243,6 +243,7 @@ export function newGame(seed, difficulty, settings = DEFAULT_SETTINGS) {
     diff: difficulty,
     kills: 0, shots: 0, hits: 0, time: 0,
     taken: 0, dmgTaken: 0, maxCombo: 0,
+    runKillsBy: {}, runDmgBy: {}, // the whole run, by enemy type; shown on the end screen
     sec: newSectorStats(0),
     calm: 0, nodmg: true,
     shake: 0, hitstop: 0,
@@ -540,6 +541,9 @@ export function hurtPlayer(g, dmg, ox = g.px, oy = g.py, oz = g.pz, src = -1) {
     const r = g.sec.dmgBy[src] ?? (g.sec.dmgBy[src] = { n: 0, dmg: 0 });
     r.n += 1;
     r.dmg += d;
+    const R = g.runDmgBy[src] ?? (g.runDmgBy[src] = { n: 0, dmg: 0 });
+    R.n += 1;
+    R.dmg += d;
   }
   g.inv = 0.35;
   g.calm = 0;
@@ -767,6 +771,7 @@ function killEnt(g, e) {
   g.kills += 1;
   g.sec.kills += 1;
   g.sec.killsBy[e.kind] = (g.sec.killsBy[e.kind] ?? 0) + 1;
+  g.runKillsBy[e.kind] = (g.runKillsBy[e.kind] ?? 0) + 1;
   g.maxCombo = Math.max(g.maxCombo, g.combo + 1);
   g.sec.maxCombo = Math.max(g.sec.maxCombo, g.combo + 1);
   g.combo += 1;
