@@ -53,6 +53,40 @@ const HULL = new THREE.MeshStandardMaterial({ color: 0x7c766d, roughness: 0.6, m
 const BONE = new THREE.MeshStandardMaterial({ color: 0xe2d9c2, roughness: 0.5, metalness: 0.1, flatShading: true, emissive: 0x2a2620, emissiveIntensity: 1 });
 const RUST = new THREE.MeshStandardMaterial({ color: 0x8a5234, roughness: 0.7, metalness: 0.25, flatShading: true, emissive: 0x201008, emissiveIntensity: 1 });
 
+/** Outline thickness in world units. About 3-4 px on screen at the usual combat distance. */
+const OUTLINE_W = 0.14;
+const bsRadius = new Map();
+
+/**
+ * Gives every part of a drone a warm outline that follows its shape: a back-facing copy,
+ * slightly larger, drawn in a flat warm colour behind the part (the inverted-hull method).
+ * The copy is a child of the part, so it moves and animates with it.
+ * Returns the outline material so the caller can dispose of it.
+ */
+export function addOutlines(root, color) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(color[0], color[1], color[2]),
+    side: THREE.BackSide,
+  });
+  root.traverse((o) => {
+    if (!o.isMesh || o.userData.outline || !o.geometry || !o.material) return;
+    if (o.material.wireframe) return;
+    if (o.material.transparent && o.material.opacity < 0.5) return;
+    let r = bsRadius.get(o.geometry);
+    if (r === undefined) {
+      o.geometry.computeBoundingSphere();
+      r = o.geometry.boundingSphere ? o.geometry.boundingSphere.radius : 1;
+      bsRadius.set(o.geometry, r);
+    }
+    const line = new THREE.Mesh(o.geometry, mat);
+    line.userData.outline = true;
+    // the scale makes the rim a fixed width whatever the part's size
+    line.scale.setScalar(1 + OUTLINE_W / Math.max(r, 0.05));
+    o.add(line);
+  });
+  return mat;
+}
+
 // ---------- drone designs ----------
 // Each design is built in its own local space with forward = +Z (the way a drone faces).
 // `M` places a mesh; `acc` makes a glowing accent material (tracked for the hit flash).
@@ -824,23 +858,8 @@ export class Scene3D {
     const rec = { group: null, accents: [], mats: [], born: this.t, phase: e.id * 1.7, anim: () => {} };
     const built = design(kind, G, acc, wire);
     rec.group = built.root;
-    // rim glow: a back-facing shell in a warm colour, so the outline reads against the void
-    const col = WARM_OUTLINE[kind] ?? [1.0, 0.5, 0.2];
-    const glow = new THREE.Mesh(
-      this.geo("glow", () => new THREE.SphereGeometry(1, 16, 12)),
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(col[0], col[1], col[2]),
-        transparent: true,
-        opacity: 0.28,
-        side: THREE.BackSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        fog: false,
-      })
-    );
-    glow.scale.setScalar(ENEMIES[kind].r * 2.1);
-    rec.mats.push(glow.material);
-    rec.group.add(glow);
+    // warm outline following each part's shape
+    rec.mats.push(addOutlines(rec.group, WARM_OUTLINE[kind] ?? [1.0, 0.5, 0.2]));
     rec.anim = built.anim;
     return rec;
   }
