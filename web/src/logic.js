@@ -154,8 +154,13 @@ export function upOf(yaw, pitch) {
 
 // ---------- construction ----------
 
-export function newGame(seed, difficulty) {
+/** Player settings. `sens` scales mouse look, `invertY` flips the vertical axis,
+ *  `assist` turns on the aim assist (sticky aim near drones, bullets drift toward drones). */
+export const DEFAULT_SETTINGS = { sens: 1.0, invertY: false, assist: true };
+
+export function newGame(seed, difficulty, settings = DEFAULT_SETTINGS) {
   const g = {
+    settings: { ...DEFAULT_SETTINGS, ...settings },
     rs: BigInt.asUintN(64, BigInt(seed)),
     seed: BigInt.asUintN(64, BigInt(seed)),
     px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0,
@@ -313,20 +318,42 @@ function enemyFire(g, e) {
   g.evs.push({ t: "eshot", x: e.px, y: e.py, z: e.pz });
 }
 
+// ---------- aim ----------
+
+/** Mouse-look scale for this frame: the setting, slowed while the crosshair sits on a drone. */
+export function lookSettings(g) {
+  const base = 0.0022 * clampf(g.settings.sens, 0.2, 3);
+  let k = 1;
+  if (g.settings.assist && nearestToCrosshair(g) < 0.06) k = 0.5;
+  return { sens: base * k, invertY: !!g.settings.invertY };
+}
+
+/** Angle (radians) between the crosshair and the closest living drone. */
+export function nearestToCrosshair(g) {
+  let best = Infinity;
+  for (const e of g.ents) {
+    if (e.hp <= 0) continue;
+    const dx = e.px - g.px, dy = e.py - g.py, dz = e.pz - g.pz;
+    const ang = Math.hypot(angNorm(Math.atan2(dx, dz) - g.yaw), Math.atan2(dy, Math.hypot(dx, dz)) - g.pitch);
+    if (ang < best) best = ang;
+  }
+  return best;
+}
+
 // ---------- player ----------
 
 function stepPlayer(g, inp, dt) {
-  const sens = 0.0022;
+  const { sens, invertY } = lookSettings(g);
   g.yaw = angNorm(g.yaw + inp.mx * sens);
-  g.pitch = clampf(g.pitch - inp.my * sens, -1.45, 1.45);
-  g.roll = angNorm(g.roll + inp.roll * 2.4 * dt);
+  g.pitch = clampf(g.pitch + (invertY ? 1 : -1) * inp.my * sens, -1.45, 1.45);
 
-  const f = aimOf(g.yaw, g.pitch);
+  // Movement is on the flat ground plane: W/S follow the heading, not the pitch,
+  // so looking up or down never sends the pilot into a dive by accident.
+  const f = { x: Math.sin(g.yaw), y: 0, z: Math.cos(g.yaw) };
   const r = rightOf(g.yaw);
-  const u = upOf(g.yaw, g.pitch);
-  const wx = r.x * inp.ax + u.x * inp.ay + f.x * inp.az;
-  const wy = r.y * inp.ax + u.y * inp.ay + f.y * inp.az;
-  const wz = r.z * inp.ax + u.z * inp.ay + f.z * inp.az;
+  const wx = r.x * inp.ax + f.x * inp.az;
+  const wy = inp.ay;
+  const wz = r.z * inp.ax + f.z * inp.az;
   const wl = len3(wx, wy, wz);
   const nx = wl > 0.001 ? wx / wl : 0;
   const ny = wl > 0.001 ? wy / wl : 0;
@@ -538,6 +565,22 @@ function nearestEnt(g, x, y, z) {
 function stepBullets(g, dt) {
   const out = [];
   for (const b of g.bulls) {
+    if (b.homing === 0 && b.from === 0 && g.settings.assist) {
+      // aim assist: a plain shot drifts gently toward a drone it passes close to
+      const t = nearestEnt(g, b.px, b.py, b.pz);
+      if (t >= 0) {
+        const e = g.ents[t];
+        const dx = e.px - b.px, dy = e.py - b.py, dz = e.pz - b.pz;
+        const dl = len3(dx, dy, dz);
+        if (dl > 0.001 && dl < 14) {
+          const turn = clampf(1.6 * dt, 0, 1);
+          const sp = len3(b.vx, b.vy, b.vz);
+          b.vx = lerp(b.vx, (dx / dl) * sp, turn);
+          b.vy = lerp(b.vy, (dy / dl) * sp, turn);
+          b.vz = lerp(b.vz, (dz / dl) * sp, turn);
+        }
+      }
+    }
     if (b.homing > 0 && b.from === 0) {
       const t = nearestEnt(g, b.px, b.py, b.pz);
       if (t >= 0) {

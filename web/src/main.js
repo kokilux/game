@@ -19,6 +19,18 @@ const canvas = $("view");
 const view = new Scene3D(canvas);
 const backdrop = L.newGame(1, 1); // the title screen draws an empty arena
 
+// ---------- settings (kept between visits) ----------
+
+const SETTINGS_KEY = "shatterbelt.settings.v1";
+function loadSettings() {
+  try {
+    return { ...L.DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") };
+  } catch {
+    return { ...L.DEFAULT_SETTINGS };
+  }
+}
+const settings = loadSettings();
+
 const S = {
   screen: "title", // title | play | pause | end
   g: null,
@@ -42,6 +54,7 @@ const S = {
   pickSfxAt: 0,
   bannerT: 0,
   bossSeen: false,
+  returnTo: "title",
 };
 
 function newSeed() {
@@ -61,7 +74,7 @@ function setHud(on) {
 
 function startGame() {
   unlockAudio();
-  S.g = L.newGame(S.seed, S.diff);
+  S.g = L.newGame(S.seed, S.diff, settings);
   S.screen = "play";
   S.acc = 0;
   S.hangarShown = false;
@@ -118,7 +131,7 @@ function takeInput(first) {
     ax: (h("KeyD") ? 1 : 0) - (h("KeyA") ? 1 : 0),
     ay: (h("KeyR") ? 1 : 0) - (h("KeyF") ? 1 : 0),
     az: (h("KeyW") ? 1 : 0) - (h("KeyS") ? 1 : 0),
-    roll: (h("KeyE") ? 1 : 0) - (h("KeyQ") ? 1 : 0),
+    roll: 0,
     fire: S.fireHeld || h("Space"),
     boost: h("ShiftLeft") || h("ShiftRight"),
     weapon: first ? S.pendWeapon : 0,
@@ -140,11 +153,20 @@ document.addEventListener("pointerlockchange", () => {
 });
 
 document.addEventListener("mousemove", (e) => {
-  if (S.locked) {
+  if (S.screen === "play") {
     S.mdx += e.movementX;
     S.mdy += e.movementY;
   }
 });
+
+// mouse wheel cycles the weapon
+canvas.addEventListener("wheel", (e) => {
+  if (S.screen !== "play" || !S.g || S.g.phase !== 0) return;
+  e.preventDefault();
+  const dir = e.deltaY > 0 ? 1 : -1;
+  const next = (S.g.weapon + dir + 3) % 3;
+  S.pendWeapon = next + 1;
+}, { passive: false });
 
 canvas.addEventListener("mousedown", (e) => {
   unlockAudio();
@@ -164,8 +186,10 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "Escape") {
     if (S.screen === "play") togglePause();
     else if (S.screen === "pause") resume();
+    else if (S.screen === "settings") closeSettings();
     return;
   }
+  if (S.screen === "settings") return;
   if (!e.repeat) S.held.add(e.code);
 
   if (S.screen === "title") {
@@ -234,6 +258,50 @@ $("retryBtn").addEventListener("click", () => {
   startGame();
 });
 $("titleBtn").addEventListener("click", toTitle);
+$("settingsBtnTitle").addEventListener("click", () => openSettings("title"));
+$("settingsBtnPause").addEventListener("click", () => openSettings("pause"));
+$("settingsBack").addEventListener("click", closeSettings);
+
+function openSettings(from) {
+  S.returnTo = from;
+  syncSettingsUI();
+  showOnly("settings");
+}
+
+function closeSettings() {
+  showOnly(S.returnTo);
+  if (S.returnTo === "pause") renderLogs();
+}
+
+function syncSettingsUI() {
+  $("sensRange").value = String(settings.sens);
+  $("sensVal").textContent = `${settings.sens.toFixed(2)}×`;
+  $("invertChk").checked = !!settings.invertY;
+  $("assistChk").checked = !!settings.assist;
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // private mode: keep the settings for this visit only
+  }
+  if (S.g) S.g.settings = { ...settings };
+}
+
+$("sensRange").addEventListener("input", (e) => {
+  settings.sens = Number(e.target.value);
+  $("sensVal").textContent = `${settings.sens.toFixed(2)}×`;
+  saveSettings();
+});
+$("invertChk").addEventListener("change", (e) => {
+  settings.invertY = e.target.checked;
+  saveSettings();
+});
+$("assistChk").addEventListener("change", (e) => {
+  settings.assist = e.target.checked;
+  saveSettings();
+});
 
 function renderDiffs() {
   const row = $("diffRow");
@@ -543,6 +611,7 @@ function frame(now) {
   view.sync(g, dt, boosting);
   view.render();
   if (S.screen === "play" && S.g) updateHud(dt, S.g);
+  $("lockHint").style.display = S.screen === "play" && S.g && S.g.phase === 0 && !S.locked ? "block" : "none";
 }
 
 renderDiffs();

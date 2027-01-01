@@ -100,6 +100,17 @@
   #end .panel { left:50%; top:50%; transform:translate(-50%,-50%); width:min(560px,92vw); text-align:center; }
   #end .rank { font-size:92px; font-weight:900; line-height:1; color:var(--gold); text-shadow:0 0 30px rgba(255,194,74,.5); }
   #end .stats { font-variant-numeric:tabular-nums; line-height:1.9; color:#cfd9f5; }
+  #lockHint { position:fixed; left:50%; bottom:22%; transform:translateX(-50%); display:none;
+    background:rgba(5,7,16,.85); border:1px solid rgba(102,240,255,.4); border-radius:8px; padding:10px 16px;
+    font-size:14px; pointer-events:none; white-space:nowrap; }
+  #settings .panel { left:50%; top:50%; transform:translate(-50%,-50%); width:min(560px,92vw); }
+  #settings h2 { margin:0 0 12px; letter-spacing:.14em; }
+  .set { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:10px 0;
+    border-bottom:1px solid rgba(255,255,255,.08); }
+  .set span { font-size:14px; }
+  .set small { display:block; color:#7f8bab; font-size:12px; }
+  input[type=range] { width:220px; accent-color:#66f0ff; }
+  input[type=checkbox] { width:20px; height:20px; accent-color:#66f0ff; }
   #err { position:fixed; left:0; right:0; bottom:0; background:#5a0010; color:#fff; padding:8px; font-size:12px; display:none; white-space:pre-wrap; z-index:99; }
 </style>
 </head>
@@ -128,7 +139,7 @@
     <div class="wname" id="wName"></div>
     <div class="lbl">連射準備</div>
     <div class="cd"><i id="cdBar"></i></div>
-    <div class="lbl" style="margin-top:8px">[1][2][3] 兵装 / Space・左クリック 射撃 / Shift ブースト / Esc 一時停止</div>
+    <div class="lbl" style="margin-top:8px">1 2 3 / ホイール 兵装 ・ Space 射撃 ・ Shift ブースト ・ Esc 停止</div>
   </div>
 </div>
 <div id="xhair"><i></i></div>
@@ -148,10 +159,11 @@
     リングを守っていた保安ドローン「哭声」の群れに挑む。崩落の真相は、心核の奥にある。</p>
     <div class="row" id="diffRow"></div>
     <div class="row"><button id="newSeed">新しいシード</button><span class="hint" id="seedTxt"></span></div>
-    <div class="row"><button id="startBtn" style="padding:12px 34px;font-size:17px">出撃</button></div>
-    <div class="hint">マウスで照準（クリックで視点操作を開始）・W/A/S/D 移動・R/F 上昇/下降・Q/E ロール<br>
-    Space / 左クリック 射撃・Shift ブースト・1/2/3 兵装・Esc 一時停止。<br>
-    Enter で出撃 / 1・2・3 で難易度。</div>
+    <div class="row"><button id="startBtn" style="padding:12px 34px;font-size:17px">出撃</button>
+      <button id="settingsBtnTitle">設定</button></div>
+    <div class="hint">マウス：照準 ／ W A S D：移動（視線の向きに関係なく水平に進む）／ R F：上昇 下降<br>
+    左クリック・Space：射撃（押しっぱなし可）／ Shift：ブースト ／ 1 2 3・マウスホイール：兵装切替<br>
+    Esc：一時停止 ／ Enter：出撃 ／ タイトルで 1 2 3：難易度</div>
   </div>
 </div>
 
@@ -170,7 +182,7 @@
 <div id="pause" class="ov">
   <div class="panel">
     <h2>一時停止</h2>
-    <div class="row"><button id="resumeBtn">再開（Esc）</button><button id="quitBtn">タイトルへ（T）</button></div>
+    <div class="row"><button id="resumeBtn">再開（Esc）</button><button id="settingsBtnPause">設定</button><button id="quitBtn">タイトルへ（T）</button></div>
     <h2 style="margin-top:14px;font-size:16px">回収記録 <span id="logCount" class="hint"></span></h2>
     <div class="logs" id="logList"></div>
   </div>
@@ -185,6 +197,20 @@
   </div>
 </div>
 
+<div id="settings" class="ov">
+  <div class="panel">
+    <h2>設定</h2>
+    <div class="set"><span>マウス感度<small>照準の速さ。低いほど細かく狙える</small></span>
+      <div><input type="range" id="sensRange" min="0.3" max="2.5" step="0.05"> <span id="sensVal"></span></div></div>
+    <div class="set"><span>上下を反転<small>マウスを前に引くと上を向く</small></span>
+      <input type="checkbox" id="invertChk"></div>
+    <div class="set"><span>照準補助<small>照準が敵に重なると少し減速し、弾が敵へ僅かに寄る</small></span>
+      <input type="checkbox" id="assistChk"></div>
+    <div class="row"><button id="settingsBack">戻る（Esc）</button></div>
+  </div>
+</div>
+
+<div id="lockHint">画面をクリックして照準を有効にする（Esc で一時停止）</div>
 <div id="err"></div>
 
 <script type="module" src="./web/src/main.js"></script>

@@ -146,3 +146,46 @@ test("logs unlock once each", () => {
   L.unlockLog(g, 3);
   assert.equal(g.logs.filter((x) => x === 3).length, 1);
 });
+
+// ---------- controls ----------
+
+test("W moves on the flat ground even when the view is pitched up", () => {
+  const g = L.newGame(4, 1);
+  g.ents = [];
+  g.pitch = 1.0;
+  for (let i = 0; i < 120; i++) L.step(g, { ...idle(), az: 1 }, L.SIM_DT);
+  assert.ok(Math.abs(g.py) < 1e-9, `no climbing, py=${g.py}`);
+  assert.ok(Math.hypot(g.px, g.pz) > 1, "it did move");
+});
+
+test("mouse sensitivity scales the turn; invert flips the pitch", () => {
+  const a = L.newGame(4, 1, { sens: 1, invertY: false, assist: false });
+  const b = L.newGame(4, 1, { sens: 2, invertY: false, assist: false });
+  const c = L.newGame(4, 1, { sens: 1, invertY: true, assist: false });
+  L.step(a, { ...idle(), mx: 100, my: 50 }, L.SIM_DT);
+  L.step(b, { ...idle(), mx: 100, my: 50 }, L.SIM_DT);
+  L.step(c, { ...idle(), mx: 100, my: 50 }, L.SIM_DT);
+  assert.ok(Math.abs(b.yaw - 2 * a.yaw) < 1e-9);
+  assert.ok(a.pitch < 0, "moving the mouse down looks down");
+  assert.ok(c.pitch > 0, "inverted: moving the mouse down looks up");
+});
+
+test("sticky aim slows the turn while a drone sits on the crosshair", () => {
+  const g = L.newGame(4, 1, { sens: 1, invertY: false, assist: true });
+  g.ents = [{ id: 1, px: 0, py: 0, pz: 40, qx: 0, qy: 0, qz: 40, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, hp: 10, maxHp: 10, kind: 0, t: 0, fire: 9, flash: 0, orb: 0 }];
+  g.yaw = 0;
+  g.pitch = 0;
+  const on = L.lookSettings(g).sens;
+  g.ents[0].px = 200;
+  const off = L.lookSettings(g).sens;
+  assert.ok(on < off, "slower on target");
+});
+
+test("aim assist bends a plain shot toward a nearby drone", () => {
+  const g = L.newGame(4, 1, { sens: 1, invertY: false, assist: true });
+  g.ents = [{ id: 2, px: 0, py: 0, pz: 12, qx: 0, qy: 0, qz: 12, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, hp: 10, maxHp: 10, kind: 0, t: 0, fire: 9, flash: 0, orb: 0 }];
+  g.bulls = [{ px: 5, py: 0, pz: 0, qx: 5, qy: 0, qz: 0, vx: 0, vy: 0, vz: 130, life: 3, dmg: 1, from: 0, kind: 0, homing: 0, aoe: 0 }];
+  L.step(g, L.noInput(), L.SIM_DT);
+  const b = g.bulls[0];
+  assert.ok(b.vx < 0, "drifted toward the drone on the x axis");
+});
