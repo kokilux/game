@@ -12,6 +12,24 @@ import * as THREE from "three";
 import { ARENA_R, ENEMIES, aimOf, arcHalf, upOf } from "./logic.js";
 
 const WEAPON_COLOR = [0x66f0ff, 0xffd166, 0x7dff9a];
+
+// The outline (rim glow) of every drone is a warm colour, so all enemies share one
+// readable signal against the cold void. Index = enemy kind.
+const WARM_OUTLINE = [
+  [1.0, 0.45, 0.25], // 哭声
+  [1.0, 0.62, 0.2], // 這い手
+  [1.0, 0.75, 0.35], // 狙撃手
+  [1.0, 0.4, 0.2], // 重衝
+  [1.0, 0.6, 0.4], // 幻影
+  [1.0, 0.3, 0.2], // 続啼
+  [1.0, 0.5, 0.3], // 双哭声
+  [1.0, 0.35, 0.1], // 心核の残滓
+  [1.0, 0.8, 0.3], // 哨戒機
+  [1.0, 0.7, 0.35], // 群蜂
+  [1.0, 0.5, 0.15], // 機雷撒き
+  [1.0, 0.85, 0.45], // 閃光
+  [1.0, 0.25, 0.05], // 自爆殻
+];
 const TAU = Math.PI * 2;
 const PI = Math.PI;
 const WALL_H = 130;
@@ -806,8 +824,8 @@ export class Scene3D {
     const rec = { group: null, accents: [], mats: [], born: this.t, phase: e.id * 1.7, anim: () => {} };
     const built = design(kind, G, acc, wire);
     rec.group = built.root;
-    // rim glow: a back-facing shell in the drone's colour, so its outline reads against the void
-    const col = ENEMIES[kind].col;
+    // rim glow: a back-facing shell in a warm colour, so the outline reads against the void
+    const col = WARM_OUTLINE[kind] ?? [1.0, 0.5, 0.2];
     const glow = new THREE.Mesh(
       this.geo("glow", () => new THREE.SphereGeometry(1, 16, 12)),
       new THREE.MeshBasicMaterial({
