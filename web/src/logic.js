@@ -77,9 +77,9 @@ export const ENEMIES = [
   { name: "狙撃手（スナイパー）", col: [0.45, 0.85, 1.0], hp: 24, spd: 7, acc: 9, r: 1.5, score: 160, want: 55, rof: 2.4, bspd: 50, bdmg: 13 },
   { name: "重衝（ブルド）", col: [0.85, 0.45, 1.0], hp: 100, spd: 4.6, acc: 6, r: 2.6, score: 260, want: 28, rof: 3.0, bspd: 32, bdmg: 9 },
   { name: "幻影（ミラージュ）", col: [0.7, 1.0, 0.6], hp: 18, spd: 12.5, acc: 24, r: 1.4, score: 190, want: 26, rof: 1.3, bspd: 38, bdmg: 6 },
-  { name: "続啼（マター）", col: [1.0, 0.25, 0.55], hp: 950, spd: 5, acc: 7, r: 5.5, score: 3000, want: 30, rof: 1.4, bspd: 26, bdmg: 10 },
-  { name: "双哭声（ツイン）", col: [1.0, 0.55, 0.9], hp: 1500, spd: 11, acc: 22, r: 4.5, score: 5000, want: 24, rof: 1.1, bspd: 34, bdmg: 9 },
-  { name: "心核の残滓（コア）", col: [0.75, 0.3, 1.0], hp: 2400, spd: 6.5, acc: 9, r: 6.5, score: 9000, want: 28, rof: 1.0, bspd: 30, bdmg: 12 },
+  { name: "続啼（マター）", col: [1.0, 0.25, 0.55], hp: 950, spd: 7, acc: 11, r: 5.5, score: 3000, want: 30, rof: 1.1, bspd: 28, bdmg: 10 },
+  { name: "双哭声（ツイン）", col: [1.0, 0.55, 0.9], hp: 1500, spd: 14, acc: 26, r: 4.5, score: 5000, want: 24, rof: 0.9, bspd: 36, bdmg: 9 },
+  { name: "心核の残滓（コア）", col: [0.75, 0.3, 1.0], hp: 2400, spd: 8.5, acc: 12, r: 6.5, score: 9000, want: 28, rof: 0.85, bspd: 32, bdmg: 12 },
   { name: "哨戒機（セントリー）", col: [1.0, 0.9, 0.35], hp: 30, spd: 2.5, acc: 4, r: 1.6, score: 140, want: 70, rof: 0.95, bspd: 48, bdmg: 7 },
   { name: "群蜂（スウォーム）", col: [0.35, 1.0, 0.85], hp: 7, once: true, spd: 18, acc: 40, r: 1.0, score: 60, want: 4, rof: 0, bspd: 0, bdmg: 0 },
   { name: "機雷撒き（ミネ）", col: [0.35, 0.5, 1.0], hp: 70, spd: 6, acc: 8, r: 2.0, score: 230, want: 36, rof: 2.0, bspd: 24, bdmg: 7 },
@@ -355,6 +355,65 @@ function fireWeapon(g, w) {
   g.evs.push({ t: "shot", w, x: g.px, y: g.py, z: g.pz });
 }
 
+/** Boss attacks. Each shot takes the next pattern in a cycle; the cycle grows with the phase. */
+function bossFire(g, e, dx, dy, dz, dmg) {
+  const k = e.kind;
+  const E = ENEMIES[k];
+  const ph = bossPhase(e);
+  e.shot = (e.shot ?? 0) + 1;
+  const cycle = ph === 1 ? ["ring", "aim"] : ph === 2 ? ["ring", "aim", "burst"] : ["sweep", "burst", "aim", "ring", "sweep"];
+  const p = cycle[e.shot % cycle.length];
+  const L0 = len3(dx, dy, dz) || 1;
+  const ux = dx / L0;
+  const uy = dy / L0;
+  const uz = dz / L0;
+  const homing = k === 7 ? 3 : 0;
+  if (p === "ring") {
+    if (k === 5) {
+      // mother: a ring of hulls
+      const n = ph === 3 ? 10 : 12;
+      for (let i = 0; i < n; i++) {
+        const t = (i * TAU) / n + e.t;
+        pushBullet(g, e.px, e.py, e.pz, Math.cos(t), -0.15, Math.sin(t), E.bspd, dmg, 1, 5, 0, 0);
+      }
+    } else if (k === 6) {
+      // twin: four shots drifting around the pilot
+      for (let i = 0; i < 4; i++) {
+        const t = (i * TAU) / 4 + e.t * 0.7;
+        pushBullet(g, e.px, e.py, e.pz, dx + Math.cos(t) * 12, dy, dz + Math.sin(t) * 12, E.bspd, dmg, 1, 6, 0, 0);
+      }
+    } else {
+      // core: a ring of homing shards, bobbing
+      for (let i = 0; i < 8; i++) {
+        const t = (i * TAU) / 8 + e.t * 0.4;
+        pushBullet(g, e.px, e.py, e.pz, Math.cos(t), (rnd(g) - 0.5) * 0.6, Math.sin(t), E.bspd, dmg, 1, 7, 3, 0);
+      }
+    }
+  } else if (p === "aim") {
+    // an aimed fan, wider in phase 3
+    const wide = ph === 3;
+    const angs = k === 5 ? (wide ? [-0.24, -0.12, 0, 0.12, 0.24] : [-0.12, 0, 0.12])
+      : k === 6 ? (wide ? [-0.3, -0.15, 0, 0.15, 0.3] : [-0.18, 0, 0.18])
+      : [-0.1, 0.1];
+    fan(g, e, dx, dy, dz, angs, E.bspd * (k === 5 ? 1.15 : 1), dmg, k, homing || 0);
+  } else if (p === "burst") {
+    // three aimed shots leaving one after another: staggered along the aim line
+    for (let i = 0; i < 3; i++) {
+      const o = i * 2.2;
+      pushBullet(g, e.px + ux * o, e.py + uy * o, e.pz + uz * o, dx, dy, dz, E.bspd * 1.3, dmg, 1, k, homing, 0);
+    }
+  } else {
+    // sweep: two arms turning and bobbing
+    const n = ph === 3 ? 8 : 6;
+    for (let a = 0; a < 2; a++) {
+      for (let i = 0; i < n; i++) {
+        const t = (i * TAU) / n + e.t * 2.2 + a * Math.PI;
+        pushBullet(g, e.px, e.py, e.pz, Math.cos(t), Math.sin(e.t * 2 + a) * 0.4, Math.sin(t), E.bspd * 0.9, dmg, 1, k, 0, 0);
+      }
+    }
+  }
+}
+
 /** A fan of shots around the aim direction (dx, dy, dz), spread by the angles in `angles` (radians, yaw only). */
 function fan(g, e, dx, dy, dz, angles, spd, dmg, kind, homing) {
   for (const a of angles) {
@@ -372,38 +431,16 @@ function enemyFire(g, e) {
   const dz = g.pz - e.pz;
   const aggro = diff(g).aggro * relief(g);
   const dmg = E.bdmg * diff(g).dmg;
-  const ph = isBoss(k) ? bossPhase(e) : 1;
+  if (isBoss(k)) {
+    bossFire(g, e, dx, dy, dz, dmg);
+    return;
+  }
   if (k === 3) {
     for (let i = 0; i < 5; i++) {
       const t = i / 4 - 0.5;
       const ca = Math.cos(t * 0.5);
       const sa = Math.sin(t * 0.5);
       pushBullet(g, e.px, e.py, e.pz, dx * ca - dz * sa, dy, dx * sa + dz * ca, E.bspd, dmg, 1, 3, 0, 0);
-    }
-  } else if (k === 5) {
-    // mother: a ring; from phase 2 an aimed fan too; from phase 3 a second, turning ring
-    const n = ph === 3 ? 10 : 12;
-    for (let i = 0; i < n; i++) {
-      const t = (i * TAU) / n + e.t * (ph === 3 ? 1.3 : 1);
-      pushBullet(g, e.px, e.py, e.pz, Math.cos(t), -0.15, Math.sin(t), E.bspd, dmg, 1, 5, 0, 0);
-    }
-    if (ph >= 2) fan(g, e, dx, dy, dz, [-0.12, 0, 0.12], E.bspd * 1.15, dmg, 5, 0);
-    if (ph === 3) {
-      for (let i = 0; i < n; i++) {
-        const t = (i * TAU) / n + e.t * 1.3 + Math.PI / n;
-        pushBullet(g, e.px, e.py, e.pz, Math.cos(t), 0.2, Math.sin(t), E.bspd * 0.85, dmg, 1, 5, 0, 0);
-      }
-    }
-  } else if (k === 6) {
-    // twin: one random-ish shot; from phase 2 an aimed fan; from phase 3 a wider one
-    if (ph === 1) {
-      const b = rndBelow(g, 4);
-      const t = (b * TAU) / 4 + e.t * 0.7;
-      pushBullet(g, e.px, e.py, e.pz, dx + Math.cos(t) * 12, dy, dz + Math.sin(t) * 12, E.bspd, dmg, 1, 6, 0, 0);
-    } else if (ph === 2) {
-      fan(g, e, dx, dy, dz, [-0.18, 0, 0.18], E.bspd, dmg, 6, 0);
-    } else {
-      fan(g, e, dx, dy, dz, [-0.3, -0.15, 0, 0.15, 0.3], E.bspd * 1.1, dmg, 6, 0);
     }
   } else if (k === 10) {
     // mine layer: a slow ring of six, spun a little each time
@@ -418,14 +455,6 @@ function enemyFire(g, e) {
       const ca = Math.cos(i * 0.05);
       pushBullet(g, e.px, e.py, e.pz, dx * ca - dz * sa, dy, dx * sa + dz * ca, E.bspd, dmg, 1, 11, 0, 0);
     }
-  } else if (k === 7) {
-    for (let i = 0; i < 8; i++) {
-      const t = (i * TAU) / 8 + e.t * 0.4;
-      pushBullet(g, e.px, e.py, e.pz, Math.cos(t), (rnd(g) - 0.5) * 0.6, Math.sin(t), E.bspd, dmg, 1, 7, 3, 0);
-    }
-    pushBullet(g, e.px, e.py, e.pz, dx, dy, dz, E.bspd * 0.8, dmg, 1, 7, 0, 0);
-    // core: from phase 2 a homing pair as well
-    if (ph >= 2) fan(g, e, dx, dy, dz, [-0.1, 0.1], E.bspd * 0.9, dmg, 7, 4);
   } else {
     const err = (1 - 0.85 * aggro) * 0.9;
     const j = (rnd(g) - 0.5) * err;
@@ -653,7 +682,7 @@ function bossCharge(g, e, dt, dist, nx, ny, nz) {
     e.vx *= k; e.vy *= k; e.vz *= k;
     e.flash = Math.max(e.flash, 0.7);
     if (e.dashT <= 0) {
-      const sp = ph === 3 ? 60 : 44;
+      const sp = ph === 3 ? 70 : 52;
       e.dv = { x: nx * sp, y: ny * sp, z: nz * sp };
       e.dashS = 2;
       e.dashT = 0.8;
@@ -668,7 +697,7 @@ function bossCharge(g, e, dt, dist, nx, ny, nz) {
     }
     if (e.dashT <= 0) {
       e.dashS = 0;
-      e.dashT = ph === 3 ? 2.0 : 3.0;
+      e.dashT = ph === 3 ? 1.4 : 2.4;
     }
   }
 }
@@ -688,7 +717,8 @@ function stepEnt(g, e, dt, snapshot) {
   const ny = dist > 0.001 ? dy / dist : 0;
   const nz = dist > 0.001 ? dz / dist : 0;
   const acc = E.acc;
-  const spd = E.spd * diff(g).aggro * relief(g);
+  const spdUp = isBoss(e.kind) ? [1, 1.25, 1.5][bossPhase(e) - 1] : 1;
+  const spd = E.spd * diff(g).aggro * relief(g) * spdUp;
 
   // seek or hold the preferred distance
   const radial = dist > E.want ? 1 : -1;

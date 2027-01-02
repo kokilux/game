@@ -59,16 +59,22 @@
   #xhair.hit i { border-color:var(--gold); transform:scale(1.35); }
   #msg { position:fixed; left:50%; top:22%; transform:translateX(-50%); font-size:18px; letter-spacing:.08em;
     color:#fff; text-shadow:0 0 10px rgba(0,0,0,.9); transition:opacity .3s; white-space:nowrap; }
-  /* hit points of the drones that take more than one pulse: one pip per pulse still needed */
+  /* hit points of the drones that take more than one pulse: one shard per pulse still needed.
+     The shards are salvaged hull plates: bone when whole, rust when spent. */
   #ehps { position:fixed; inset:0; pointer-events:none; }
-  .ehp { position:absolute; transform:translate(-50%,-100%); display:flex; gap:2px; padding:3px 4px;
-    background:rgba(5,7,16,.7); border:1px solid rgba(255,255,255,.3); border-radius:4px; }
-  .ehp i { width:9px; height:7px; border-radius:1px; background:rgba(255,255,255,.16); }
-  .ehp i.on { background:#ff8a5c; box-shadow:0 0 6px rgba(255,138,92,.85); }
-  #boss { position:fixed; left:50%; top:14px; transform:translateX(-50%); width:min(460px,60vw); text-align:center; display:none; }
-  #boss .n { color:#ffb3d9; letter-spacing:.2em; font-size:13px; }
-  #boss .bar { margin:4px 0 0; height:8px; }
-  #boss .bar i { background:linear-gradient(90deg,#ff3ea5,#ff9ad2); }
+  .ehp { position:absolute; transform:translate(-50%,-100%); display:flex; gap:3px; padding:0 2px 6px; }
+  .ehp i { width:11px; height:12px; background:rgba(92,52,34,.55); clip-path:polygon(0 12%,100% 0,78% 100%,14% 88%); }
+  .ehp i.on { background:linear-gradient(160deg,#fff4dc,#d9b27a 55%,#8a5a34);
+    filter:drop-shadow(0 0 4px rgba(255,180,110,.75)); }
+  #boss { position:fixed; left:50%; top:14px; transform:translateX(-50%); width:min(500px,62vw); text-align:center; display:none; }
+  #boss .n { color:#ffd2a6; letter-spacing:.32em; font-size:12px; text-shadow:0 0 10px rgba(255,120,60,.6); }
+  #boss .bar { position:relative; height:14px; margin:6px 0 0; background:rgba(18,8,6,.88);
+    clip-path:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%); }
+  #boss .bar::before { content:""; position:absolute; inset:0; background:repeating-linear-gradient(-45deg,rgba(255,220,180,.06) 0 6px,transparent 6px 12px); }
+  #boss .bar i { position:absolute; left:0; top:0; height:100%; width:100%; transition:none; }
+  #boss .bar i.ghost { background:rgba(255,230,200,.6); }
+  #boss .bar i#bossBar { background:linear-gradient(90deg,#6e1a10,#ff5a2a 60%,#ffc77a); box-shadow:0 0 14px rgba(255,110,50,.6); }
+  #boss .tick { position:absolute; top:-3px; bottom:-3px; width:2px; background:rgba(255,236,210,.8); }
   #dmg { position:fixed; inset:0; pointer-events:none; opacity:0;
     background:radial-gradient(ellipse at center, transparent 55%, rgba(255,30,60,.55) 100%); transition:opacity .35s; }
   #pop { position:fixed; inset:0; pointer-events:none; overflow:hidden; }
@@ -172,7 +178,7 @@
   </div>
 </div>
 <div id="xhair"><i></i></div>
-<div id="boss"><div class="n" id="bossName"></div><div class="bar"><i id="bossBar"></i></div></div>
+<div id="boss"><div class="n" id="bossName"></div><div class="bar"><i class="ghost" id="bossGhost"></i><i id="bossBar"></i><span class="tick" style="left:66%"></span><span class="tick" style="left:33%"></span></div></div>
 <div id="msg"></div>
 <div id="banner"></div>
 <div id="dmg"></div>

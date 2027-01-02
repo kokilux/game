@@ -694,7 +694,15 @@ function updateHud(dt, g) {
   if (boss) {
     $("boss").style.display = "block";
     $("bossName").textContent = L.ENEMIES[boss.kind].name;
-    $("bossBar").style.width = `${clamp01(boss.hp / boss.maxHp) * 100}%`;
+    const pct = clamp01(boss.hp / boss.maxHp) * 100;
+    if (S.bossId !== boss.id) {
+      S.bossId = boss.id;
+      S.bossGhost = 100;
+    }
+    // the trailing band shows the hp just lost, and drains after a moment
+    S.bossGhost = Math.max(pct, S.bossGhost - dt * 40);
+    $("bossBar").style.width = `${pct}%`;
+    $("bossGhost").style.width = `${S.bossGhost}%`;
   } else {
     $("boss").style.display = "none";
   }
