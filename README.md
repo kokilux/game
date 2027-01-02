@@ -7,6 +7,9 @@
 
 設計は [docs/DESIGN.md](docs/DESIGN.md) を参照してください。
 
+**公開ページ（GitHub Pages）**: https://kokilux.github.io/game/
+
+
 ## 遊び方（ブラウザ）
 
 ```sh
