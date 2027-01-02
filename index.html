@@ -59,6 +59,12 @@
   #xhair.hit i { border-color:var(--gold); transform:scale(1.35); }
   #msg { position:fixed; left:50%; top:22%; transform:translateX(-50%); font-size:18px; letter-spacing:.08em;
     color:#fff; text-shadow:0 0 10px rgba(0,0,0,.9); transition:opacity .3s; white-space:nowrap; }
+  /* hit points of the drones that take more than one pulse: one pip per pulse still needed */
+  #ehps { position:fixed; inset:0; pointer-events:none; }
+  .ehp { position:absolute; transform:translate(-50%,-100%); display:flex; gap:2px; padding:3px 4px;
+    background:rgba(5,7,16,.7); border:1px solid rgba(255,255,255,.3); border-radius:4px; }
+  .ehp i { width:9px; height:7px; border-radius:1px; background:rgba(255,255,255,.16); }
+  .ehp i.on { background:#ff8a5c; box-shadow:0 0 6px rgba(255,138,92,.85); }
   #boss { position:fixed; left:50%; top:14px; transform:translateX(-50%); width:min(460px,60vw); text-align:center; display:none; }
   #boss .n { color:#ffb3d9; letter-spacing:.2em; font-size:13px; }
   #boss .bar { margin:4px 0 0; height:8px; }
@@ -140,6 +146,7 @@
 <canvas id="view"></canvas>
 
 <div id="hud">
+<div id="ehps"></div>
   <div class="hud-tl">
     <div class="sec" id="secName"></div>
     <div class="wave" id="waveTxt"></div>

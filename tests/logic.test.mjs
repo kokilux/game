@@ -21,10 +21,11 @@ test("parity: splitmix64 and unit draws match Blood", () => {
 test("parity: wave queues use the same draws as Blood, mapped through the sector roster", () => {
   // The draws are the Blood ones. The kinds they pick from the roster changed when
   // the new drones were added, so blood/game.blood is behind on this table (see DESIGN.md).
+  // Non-boss waves only: the boss wave is now the third (index 2) and has a new layout.
   assert.deepEqual(L.waveQueue(42n, 0, 0, 1), [9, 8, 0, 8, 8, 1]);
-  assert.deepEqual(L.waveQueue(7n, 1, 7, 2), [6, 2, 0, 10, 8]);
+  assert.deepEqual(L.waveQueue(7n, 1, 1, 2), [10, 2, 4, 0, 1, 0, 0, 4, 9, 1, 10, 1, 10]);
   assert.deepEqual(L.waveQueue(123456789n, 2, 3, 0), [9, 4, 2, 3, 8, 8, 9, 9, 10, 4, 8, 11, 10, 4, 2, 0, 8, 3, 11, 12]);
-  assert.deepEqual(L.waveQueue(1n, 0, 7, 0), [5, 1, 8, 0]);
+  assert.deepEqual(L.waveQueue(1n, 0, 1, 0), [8, 9, 8, 8, 8, 0, 1, 8]);
 });
 
 test("each sector adds drones: 4, then 8, then 10 kinds", () => {
@@ -33,7 +34,7 @@ test("each sector adds drones: 4, then 8, then 10 kinds", () => {
   assert.equal(L.ROSTER[2].length, 10);
   for (let s = 0; s < 3; s++) {
     for (let seed = 1n; seed < 20n; seed++) {
-      for (let w = 0; w < 7; w++) {
+      for (let w = 0; w < L.WAVES_PER_SECTOR - 1; w++) { // the last wave is the boss, plus adds
         for (const k of L.waveQueue(seed, s, w, 1)) assert.ok(L.ROSTER[s].includes(k), `sector ${s} got kind ${k}`);
       }
     }
@@ -92,8 +93,10 @@ test("the first wave has enemies and no boss", () => {
 });
 
 test("the boss wave starts with the sector boss", () => {
-  assert.equal(L.waveQueue(7n, 0, 7, 1)[0], 5);
-  assert.equal(L.waveQueue(7n, 2, 7, 1)[0], 7);
+  assert.equal(L.WAVES_PER_SECTOR, 3);
+  assert.ok(!L.isBossWave(0) && !L.isBossWave(1) && L.isBossWave(2));
+  assert.equal(L.waveQueue(7n, 0, 2, 1)[0], 5);
+  assert.equal(L.waveQueue(7n, 2, 2, 1)[0], 7);
 });
 
 test("the pilot takes damage and dies at zero hp", () => {
@@ -373,4 +376,21 @@ test("the run totals by enemy type keep counting across sectors", () => {
   L.hurtPlayer(g, 10, g.px, g.py, g.pz, 8);
   assert.equal(g.sec.dmgBy[8].n, 1);
   assert.equal(g.runDmgBy[8].n, 2);
+});
+
+test("one-shot drones keep their base hp; the others scale with difficulty", () => {
+  for (const k of [1, 9, 11]) assert.equal(L.ENEMIES[k].once, true);
+  assert.equal(L.ENEMIES[0].once, undefined);
+  assert.equal(L.ENEMIES[1].hp, 12);
+  // a pulse shot (14) kills every one-shot drone
+  assert.ok(L.WEAPONS[0].dmg >= Math.max(L.ENEMIES[1].hp, L.ENEMIES[9].hp, L.ENEMIES[11].hp));
+});
+
+test("bosses charge only from phase 2, and the phase follows their hp", () => {
+  const e = { hp: 1000, maxHp: 1000 };
+  assert.equal(L.bossPhase(e), 1);
+  e.hp = 600;
+  assert.equal(L.bossPhase(e), 2);
+  e.hp = 300;
+  assert.equal(L.bossPhase(e), 3);
 });

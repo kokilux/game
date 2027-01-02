@@ -624,6 +624,39 @@ function phaseUI(now) {
 
 // ---------- HUD ----------
 
+// one pip per pulse still needed, drawn above each drone that takes more than one pulse
+const ehpPool = [];
+function updateEnemyBars(g) {
+  const layer = $("ehps");
+  const pulse = L.WEAPONS[0].dmg;
+  let used = 0;
+  for (const e of g.ents) {
+    const E = L.ENEMIES[e.kind];
+    if (e.hp <= 0 || E.once || L.isBoss(e.kind)) continue;
+    const p = view.project(e.px, e.py + E.r + 1.2, e.pz);
+    if (!p || p.x < 0 || p.x > window.innerWidth || p.y < 0 || p.y > window.innerHeight) continue;
+    let el = ehpPool[used];
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "ehp";
+      layer.appendChild(el);
+      ehpPool.push(el);
+    }
+    const total = Math.ceil(e.maxHp / pulse);
+    const left = Math.ceil(e.hp / pulse);
+    if (el.dataset.n !== String(total)) {
+      el.innerHTML = "<i></i>".repeat(total);
+      el.dataset.n = String(total);
+    }
+    [...el.children].forEach((c, i) => c.classList.toggle("on", i < left));
+    el.style.left = `${p.x}px`;
+    el.style.top = `${p.y}px`;
+    el.style.display = "flex";
+    used++;
+  }
+  for (let i = used; i < ehpPool.length; i++) ehpPool[i].style.display = "none";
+}
+
 function updateHud(dt, g) {
   const W = L.WEAPONS[g.weapon];
   const secName = SECTOR_NAMES[g.sector];
@@ -656,6 +689,7 @@ function updateHud(dt, g) {
   const low = g.hp < g.maxHp * 0.3 ? 0.18 + 0.08 * Math.sin(performance.now() / 180) : 0;
   $("dmg").style.opacity = String(Math.max(S.dmgFlash * 0.9, low));
 
+  updateEnemyBars(g);
   const boss = g.ents.find((e) => L.isBoss(e.kind) && e.hp > 0);
   if (boss) {
     $("boss").style.display = "block";
