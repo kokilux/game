@@ -523,6 +523,9 @@ function showEnd(g) {
     `撃墜 ${g.kills}　／　命中率 ${acc}%<br>` +
     `難易度 ${L.DIFFICULTIES[g.diff].name}　／　シード ${S.seed}<br>` +
     `回収記録 ${g.logs.length} / ${L.LOGS.length}`;
+  $("endBreak").innerHTML =
+    `<b>撃墜内訳</b>　${breakdownKills(g.runKillsBy)}<br>` +
+    `<b>被弾内訳</b>　${breakdownDamage(g.runDmgBy)}`;
   showOnly("end");
   exitLock();
 }
@@ -534,6 +537,20 @@ const fmtTime = (sec) => {
 };
 
 const GRADE_COLOR = { S: "#ffc24a", A: "#66f0ff", B: "#7dff9a", C: "#e8eefc" };
+
+/** Kills per enemy type, most first: "哭声 ×3、這い手 ×2". */
+function breakdownKills(killsBy) {
+  const rows = Object.entries(killsBy).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  if (rows.length === 0) return "なし";
+  return rows.map(([k, n]) => `${L.ENEMIES[k].name} ×${n}`).join("、");
+}
+
+/** Hits taken per enemy type, most damage first: "哨戒機 2回 <small>18 ダメージ</small>". */
+function breakdownDamage(dmgBy) {
+  const rows = Object.entries(dmgBy).filter(([, v]) => v.n > 0).sort((a, b) => b[1].dmg - a[1].dmg);
+  if (rows.length === 0) return "なし";
+  return rows.map(([k, v]) => `${L.ENEMIES[k].name} ${v.n}回　<small>${Math.round(v.dmg)} ダメージ</small>`).join("<br>");
+}
 
 /** The summary after a sector is cleared: accuracy and the other counts. */
 function showClear(st, last) {
@@ -550,6 +567,8 @@ function showClear(st, last) {
     ["所要時間", fmtTime(st.time)],
     ["獲得スコア", `${st.score.toLocaleString()}　<small>（ボーナス ${st.bonus.toLocaleString()}）</small>`],
     ["回収破片", `${st.shards.toLocaleString()}`],
+    ["撃墜内訳", breakdownKills(st.killsBy)],
+    ["被弾内訳", breakdownDamage(st.dmgBy)],
   ];
   $("clrStats").innerHTML = rows.map(([k, v]) => `<div class="crow"><span>${k}</span><b>${v}</b></div>`).join("");
   $("clrBtn").textContent = last ? "結果へ（Enter）" : "格納庫へ（Enter）";
@@ -605,6 +624,39 @@ function phaseUI(now) {
 
 // ---------- HUD ----------
 
+// one pip per pulse still needed, drawn above each drone that takes more than one pulse
+const ehpPool = [];
+function updateEnemyBars(g) {
+  const layer = $("ehps");
+  const pulse = L.WEAPONS[0].dmg;
+  let used = 0;
+  for (const e of g.ents) {
+    const E = L.ENEMIES[e.kind];
+    if (e.hp <= 0 || E.once || L.isBoss(e.kind)) continue;
+    const p = view.project(e.px, e.py + E.r + 1.2, e.pz);
+    if (!p || p.x < 0 || p.x > window.innerWidth || p.y < 0 || p.y > window.innerHeight) continue;
+    let el = ehpPool[used];
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "ehp";
+      layer.appendChild(el);
+      ehpPool.push(el);
+    }
+    const total = Math.ceil(e.maxHp / pulse);
+    const left = Math.ceil(e.hp / pulse);
+    if (el.dataset.n !== String(total)) {
+      el.innerHTML = "<i></i>".repeat(total);
+      el.dataset.n = String(total);
+    }
+    [...el.children].forEach((c, i) => c.classList.toggle("on", i < left));
+    el.style.left = `${p.x}px`;
+    el.style.top = `${p.y}px`;
+    el.style.display = "flex";
+    used++;
+  }
+  for (let i = used; i < ehpPool.length; i++) ehpPool[i].style.display = "none";
+}
+
 function updateHud(dt, g) {
   const W = L.WEAPONS[g.weapon];
   const secName = SECTOR_NAMES[g.sector];
@@ -637,6 +689,7 @@ function updateHud(dt, g) {
   const low = g.hp < g.maxHp * 0.3 ? 0.18 + 0.08 * Math.sin(performance.now() / 180) : 0;
   $("dmg").style.opacity = String(Math.max(S.dmgFlash * 0.9, low));
 
+  updateEnemyBars(g);
   const boss = g.ents.find((e) => L.isBoss(e.kind) && e.hp > 0);
   if (boss) {
     $("boss").style.display = "block";

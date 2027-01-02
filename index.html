@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SHATTERBELT — 砕帯回収戦記</title>
 <script type="importmap">
-{ "imports": { "three": "./node_modules/three/build/three.module.js" } }
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
 <style>
   :root { --cy:#66f0ff; --gold:#ffc24a; --red:#ff3344; --ink:#e8eefc; }
@@ -26,9 +26,8 @@
   #title .panel { left:50%; top:50%; transform:translate(-50%,-50%); width:min(680px,92vw); text-align:center; }
   #title h1 { margin:4px 0 2px; font-size:52px; letter-spacing:.18em; color:#fff;
     text-shadow:0 0 24px rgba(255,51,68,.55), 0 0 2px #fff; }
-  #title .sub { color:var(--cy); letter-spacing:.3em; font-size:14px; }
-  #title p { line-height:1.85; color:#b9c6e2; font-size:14px; text-align:left; }
-  .row { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin:12px 0; }
+  #title .sub { color:var(--cy); letter-spacing:.3em; font-size:13px; margin-top:6px; }
+    .row { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin:12px 0; }
   .hint { color:#7f8bab; font-size:12px; line-height:1.7; }
 
   /* HUD */
@@ -60,6 +59,12 @@
   #xhair.hit i { border-color:var(--gold); transform:scale(1.35); }
   #msg { position:fixed; left:50%; top:22%; transform:translateX(-50%); font-size:18px; letter-spacing:.08em;
     color:#fff; text-shadow:0 0 10px rgba(0,0,0,.9); transition:opacity .3s; white-space:nowrap; }
+  /* hit points of the drones that take more than one pulse: one pip per pulse still needed */
+  #ehps { position:fixed; inset:0; pointer-events:none; }
+  .ehp { position:absolute; transform:translate(-50%,-100%); display:flex; gap:2px; padding:3px 4px;
+    background:rgba(5,7,16,.7); border:1px solid rgba(255,255,255,.3); border-radius:4px; }
+  .ehp i { width:9px; height:7px; border-radius:1px; background:rgba(255,255,255,.16); }
+  .ehp i.on { background:#ff8a5c; box-shadow:0 0 6px rgba(255,138,92,.85); }
   #boss { position:fixed; left:50%; top:14px; transform:translateX(-50%); width:min(460px,60vw); text-align:center; display:none; }
   #boss .n { color:#ffb3d9; letter-spacing:.2em; font-size:13px; }
   #boss .bar { margin:4px 0 0; height:8px; }
@@ -141,6 +146,7 @@
 <canvas id="view"></canvas>
 
 <div id="hud">
+<div id="ehps"></div>
   <div class="hud-tl">
     <div class="sec" id="secName"></div>
     <div class="wave" id="waveTxt"></div>
@@ -175,20 +181,20 @@
 
 <div id="title" class="ov on">
   <div class="panel">
-    <div class="sub">砕帯回収戦記</div>
     <h1>SHATTERBELT</h1>
-    <div class="row" id="diffRow"></div>
+    <div class="sub">砕帯回収戦記</div>
+    <div class="row" id="diffRow" style="margin-top:22px"></div>
     <div class="row"><button id="startBtn" style="padding:12px 34px;font-size:17px">出撃</button>
       <button id="settingsBtnTitle">設定</button></div>
-    <div class="row"><button id="newSeed">新しいシード</button><span class="hint" id="seedTxt"></span></div>
     <details>
-      <summary>あらすじ・操作</summary>
+      <summary>あらすじ・操作・シード</summary>
       <div class="hint" style="margin-top:8px">
       西暦2319年。宇宙都市「グランド・リング」が崩落し、残骸の帯「砕帯」が残った。<br>
       マウス：照準 ／ W A S D：移動 ／ R F：上昇 下降<br>
       左クリック・Space：射撃 ／ Shift：ブースト ／ 1 2 3・ホイール：兵装<br>
       Esc：一時停止 ／ Enter：出撃 ／ タイトルで 1 2 3：難易度
       </div>
+      <div class="row"><button id="newSeed">新しいシード</button><span class="hint" id="seedTxt"></span></div>
     </details>
   </div>
 </div>
@@ -229,6 +235,7 @@
     <h2 id="endTitle"></h2>
     <div class="rank" id="endRank"></div>
     <div class="stats" id="endStats"></div>
+    <div class="stats" id="endBreak" style="font-size:13px;text-align:left;margin:10px auto;display:inline-block"></div>
     <div class="row"><button id="retryBtn">再挑戦（Enter）</button><button id="titleBtn">タイトル（T）</button></div>
   </div>
 </div>
